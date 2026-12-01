@@ -281,14 +281,16 @@ def tool_env(repo_dir: Path, base_env: dict[str, str] | None = None) -> dict[str
     env = dict(base_env or os.environ)
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONUNBUFFERED"] = "1"
     py_dir = Path(sys.executable).resolve().parent
-    extra_bins = [py_dir, py_dir / "Library" / "bin", py_dir / "Scripts"]
+    dotnet_dir = py_dir / "dotnet"
+    extra_bins = [py_dir, py_dir / "Library" / "bin", py_dir / "Scripts", dotnet_dir]
     existing = env.get("PATH", "").split(os.pathsep)
     add = [str(p) for p in extra_bins if p.is_dir()]
     env["PATH"] = os.pathsep.join(add + [p for p in existing if p and p not in add])
-    dotnet_dir = py_dir / "dotnet"
     if dotnet_dir.is_dir():
         env["DOTNET_ROOT"] = str(dotnet_dir)
+        env["DOTNET_MULTILEVEL_LOOKUP"] = "0"
     tools_dir = app_root() / "tools"
     if tools_dir.is_dir():
         env["PATH"] = str(tools_dir) + os.pathsep + env["PATH"]
