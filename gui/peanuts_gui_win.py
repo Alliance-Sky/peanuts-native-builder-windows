@@ -281,16 +281,14 @@ def tool_env(repo_dir: Path, base_env: dict[str, str] | None = None) -> dict[str
     env = dict(base_env or os.environ)
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
-    env["PYTHONUNBUFFERED"] = "1"
     py_dir = Path(sys.executable).resolve().parent
-    dotnet_dir = py_dir / "dotnet"
-    extra_bins = [py_dir, py_dir / "Library" / "bin", py_dir / "Scripts", dotnet_dir]
+    extra_bins = [py_dir, py_dir / "Library" / "bin", py_dir / "Scripts"]
     existing = env.get("PATH", "").split(os.pathsep)
     add = [str(p) for p in extra_bins if p.is_dir()]
     env["PATH"] = os.pathsep.join(add + [p for p in existing if p and p not in add])
+    dotnet_dir = py_dir / "dotnet"
     if dotnet_dir.is_dir():
         env["DOTNET_ROOT"] = str(dotnet_dir)
-        env["DOTNET_MULTILEVEL_LOOKUP"] = "0"
     tools_dir = app_root() / "tools"
     if tools_dir.is_dir():
         env["PATH"] = str(tools_dir) + os.pathsep + env["PATH"]
@@ -790,7 +788,10 @@ class PeanutsBuilderApp(ctk.CTk):
             return []
         if self.selected_inputs and "; ".join(self.selected_inputs) == raw:
             return list(self.selected_inputs)
-        return [raw]
+        single = raw.strip('"')
+        if Path(single).exists():
+            return [single]
+        return [q for q in (part.strip().strip('"') for part in raw.split(";")) if q]
 
     def _set_busy(self, busy: bool, status: str) -> None:
         st = "disabled" if busy else "normal"
@@ -814,31 +815,35 @@ class PeanutsBuilderApp(ctk.CTk):
         self._set_busy(True, "Checking tools...")
 
         def worker() -> None:
-            env = tool_env(self.repo_dir)
-            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-            self._log("=== Tool Check ===")
-            imp = importer_path()
-            self._log(f"{'ok ' if imp else '[RED] '}nximport_cli: {imp or 'missing'}")
-            adb = shutil.which("adb", path=env.get("PATH"))
-            self._log(f"{'ok ' if adb else 'opt'} adb: {adb or 'not found (only needed for Push via ADB)'}")
-            script = self.repo_dir / "scripts" / "bananative_env.py"
-            if script.is_file():
-                r = subprocess.run(
-                    [sys.executable, str(script)],
-                    cwd=str(self.repo_dir),
-                    env=env,
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    creationflags=flags,
-                )
-                for line in (r.stdout + r.stderr).splitlines():
-                    if line.strip():
-                        self._log(line)
-                self.after(0, lambda: self._set_busy(False, "Tools OK" if r.returncode == 0 else "Tool issue found"))
-            else:
-                self._log("[RED] scripts/bananative_env.py not found")
+            try:
+                env = tool_env(self.repo_dir)
+                flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                self._log("=== Tool Check ===")
+                imp = importer_path()
+                self._log(f"{'ok ' if imp else '[RED] '}nximport_cli: {imp or 'missing'}")
+                adb = shutil.which("adb", path=env.get("PATH"))
+                self._log(f"{'ok ' if adb else 'opt'} adb: {adb or 'not found (only needed for Push via ADB)'}")
+                script = self.repo_dir / "scripts" / "bananative_env.py"
+                if script.is_file():
+                    r = subprocess.run(
+                        [sys.executable, str(script)],
+                        cwd=str(self.repo_dir),
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        creationflags=flags,
+                    )
+                    for line in (r.stdout + r.stderr).splitlines():
+                        if line.strip():
+                            self._log(line)
+                    self.after(0, lambda: self._set_busy(False, "Tools OK" if r.returncode == 0 else "Tool issue found"))
+                else:
+                    self._log("[RED] scripts/bananative_env.py not found")
+                    self.after(0, lambda: self._set_busy(False, "Tool check failed"))
+            except Exception as exc:
+                self._log(f"[ERROR] Tool check failed: {exc}")
                 self.after(0, lambda: self._set_busy(False, "Tool check failed"))
 
         threading.Thread(target=worker, daemon=True).start()
@@ -988,7 +993,7 @@ class PeanutsBuilderApp(ctk.CTk):
                 self.after(0, lambda: self._set_busy(False, "Exported for phone"))
             except Exception as exc:
                 self._log(f"[ERROR] Export failed: {exc}")
-                self.after(0, lambda: messagebox.showerror(APP_TITLE, f"Export failed:\n{exc}"))
+                self.after(0, lambda msg=str(exc): messagebox.showerror(APP_TITLE, f"Export failed:\n{msg}"))
                 self.after(0, lambda: self._set_busy(False, "Export failed"))
 
         threading.Thread(target=worker, daemon=True).start()
@@ -1001,24 +1006,25 @@ class PeanutsBuilderApp(ctk.CTk):
             os.startfile(str(target))
 
     def _stop_build(self) -> None:
-        if not self.proc:
+        proc = self.proc
+        if not proc:
             return
         self._log("Stopping...")
         try:
             if os.name == "nt":
-                self.proc.send_signal(signal.CTRL_BREAK_EVENT)
-                self.proc.wait(timeout=3)
+                proc.send_signal(signal.CTRL_BREAK_EVENT)
+                proc.wait(timeout=3)
             else:
-                self.proc.terminate()
+                proc.terminate()
         except Exception:
             if os.name == "nt":
                 subprocess.run(
-                    ["taskkill", "/F", "/T", "/PID", str(self.proc.pid)],
+                    ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
                     capture_output=True,
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
             else:
-                self.proc.kill()
+                proc.kill()
 
 
 def main() -> None:
