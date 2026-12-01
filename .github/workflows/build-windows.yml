@@ -1,0 +1,138 @@
+name: Build Windows Standalone Builder
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 3 * * *'
+
+permissions:
+  contents: write
+
+jobs:
+  check-upstream:
+    runs-on: ubuntu-latest
+    outputs:
+      should_build: ${{ steps.check.outputs.should_build }}
+      upstream_sha: ${{ steps.check.outputs.upstream_sha }}
+      tag_name: ${{ steps.check.outputs.tag_name }}
+    steps:
+      - name: Check upstream peanuts-native dev SHA
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          SHA=$(curl -fsSL https://api.github.com/repos/igawa6/peanuts-native/commits/dev | jq -r '.sha[:8]')
+          TAG="win-${SHA}"
+          echo "upstream_sha=${SHA}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=${TAG}" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.event_name }}" != "schedule" ]; then
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "Release ${TAG} already exists; skipping scheduled build."
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build-windows:
+    needs: check-upstream
+    if: needs.check-upstream.outputs.should_build == 'true'
+    runs-on: windows-latest
+    steps:
+      - name: Checkout builder repo
+        uses: actions/checkout@v4
+
+      - name: Checkout upstream peanuts-native (dev)
+        uses: actions/checkout@v4
+        with:
+          repository: igawa6/peanuts-native
+          ref: dev
+          path: upstream
+
+      - name: Setup MSYS2 UCRT64 toolchain
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-make
+            mingw-w64-ucrt-x86_64-zlib
+
+      - name: Build nximport_cli.exe and PeanutsBuilder.exe
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          cmake -G "MinGW Makefiles" -S upstream/dm/peanuts/import -B build-import
+          cmake --build build-import --target nximport_cli -j"$(nproc)"
+          mkdir -p dist/PeanutsBuilder/tools
+          cp build-import/nximport_cli.exe dist/PeanutsBuilder/tools/nximport_cli.exe
+          gcc -O2 -Wall -Wextra -mwindows -municode launcher/PeanutsBuilder.c -o dist/PeanutsBuilder/PeanutsBuilder.exe
+
+      - name: Create bundled Python 3.14 + packer environment
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Invoke-WebRequest -Uri "https://micro.mamba.pm/api/micromamba/win-64/latest" -OutFile "micromamba.tar.bz2"
+          tar -xf micromamba.tar.bz2 Library/bin/micromamba.exe
+          .\Library\bin\micromamba.exe create -y -p dist\PeanutsBuilder\env -f upstream\android\environment.yml
+          .\dist\PeanutsBuilder\env\python.exe -m pip install --no-cache-dir customtkinter
+
+      - name: Stage GUI and upstream runtime files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Copy-Item -Recurse -Force gui dist\PeanutsBuilder\gui
+          New-Item -ItemType Directory -Force dist\PeanutsBuilder\upstream | Out-Null
+          foreach ($dir in @("dm\games", "dm\gfx\tools", "dm\host", "dm\tools", "peanuts\scripts", "scripts")) {
+            if (Test-Path "upstream\$dir") {
+              $dest = "dist\PeanutsBuilder\upstream\$dir"
+              New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null
+              Copy-Item -Recurse -Force "upstream\$dir" $dest
+            }
+          }
+          @{
+            repo = "igawa6/peanuts-native"
+            branch = "dev"
+            sha = "${{ needs.check-upstream.outputs.upstream_sha }}"
+          } | ConvertTo-Json | Set-Content -Encoding UTF8 dist\PeanutsBuilder\upstream\.builder_upstream.json
+
+      - name: Verify bundled environment and unit tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          .\dist\PeanutsBuilder\env\python.exe dist\PeanutsBuilder\upstream\scripts\bananative_env.py
+          .\dist\PeanutsBuilder\env\python.exe dist\PeanutsBuilder\upstream\peanuts\scripts\prepare_pc_translator.py
+          .\dist\PeanutsBuilder\env\python.exe -m unittest discover -s tests -v
+
+      - name: Package portable ZIP and Inno Setup installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Compress-Archive -Path dist\PeanutsBuilder\* -DestinationPath dist\PeanutsBuilder-Windows-Portable.zip -Force
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (Test-Path $iscc) {
+            & $iscc "/DMyAppVersion=0.1.${{ github.run_number }}" installer\PeanutsBuilder.iss
+          }
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = "${{ needs.check-upstream.outputs.tag_name }}"
+          $files = @("dist\PeanutsBuilder-Windows-Portable.zip")
+          if (Test-Path "dist\PeanutsBuilder-Setup.exe") {
+            $files += "dist\PeanutsBuilder-Setup.exe"
+          }
+          if (gh release view $tag --repo "${{ github.repository }}" 2>$null) {
+            gh release upload $tag @files --clobber --repo "${{ github.repository }}"
+          } else {
+            gh release create $tag @files --title "Peanuts Native Builder (${tag})" --notes "Automated Windows build tracking igawa6/peanuts-native@dev (${{ needs.check-upstream.outputs.upstream_sha }})." --repo "${{ github.repository }}"
+          }

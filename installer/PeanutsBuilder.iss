@@ -1,0 +1,22 @@
+[Setup]
+AppName=Peanuts Native Builder
+AppVersion={#MyAppVersion}
+DefaultDirName={localappdata}\PeanutsNativeBuilder
+DefaultGroupName=Peanuts Native Builder
+OutputDir=..\dist
+OutputBaseFilename=PeanutsBuilder-Setup
+Compression=lzma2/fast
+SolidCompression=yes
+PrivilegesRequired=lowest
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+
+[Files]
+Source: "..\dist\PeanutsBuilder\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[Icons]
+Name: "{group}\Peanuts Native Builder"; Filename: "{app}\PeanutsBuilder.exe"
+Name: "{autodesktop}\Peanuts Native Builder"; Filename: "{app}\PeanutsBuilder.exe"
+
+[Run]
+Filename: "{app}\PeanutsBuilder.exe"; Description: "Launch Peanuts Native Builder"; Flags: nowait postinstall skipifsilent
