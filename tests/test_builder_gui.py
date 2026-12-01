@@ -119,7 +119,7 @@ class BuilderGuiTests(unittest.TestCase):
 
     def test_tool_env_isolates_dotnet_and_unbuffers(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
             fake_py_dir = root / "env"
             dotnet_dir = fake_py_dir / "dotnet"
             dotnet_dir.mkdir(parents=True)
