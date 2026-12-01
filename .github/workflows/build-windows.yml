@@ -17,6 +17,7 @@ jobs:
       should_build: ${{ steps.check.outputs.should_build }}
       upstream_sha: ${{ steps.check.outputs.upstream_sha }}
       tag_name: ${{ steps.check.outputs.tag_name }}
+      app_version: ${{ steps.check.outputs.app_version }}
     steps:
       - name: Check upstream peanuts-native dev SHA
         id: check
@@ -24,15 +25,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           SHA=$(curl -fsSL https://api.github.com/repos/igawa6/peanuts-native/commits/dev | jq -r '.sha[:8]')
-          TAG="win-${SHA}"
+          REL_TAG=$(curl -fsSL https://api.github.com/repos/igawa6/peanuts-native/releases/latest | jq -r '.tag_name')
+          APP_VER=$(echo "$REL_TAG" | sed -E 's/^v//; s/-.*//')
           echo "upstream_sha=${SHA}" >> "$GITHUB_OUTPUT"
-          echo "tag_name=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=${REL_TAG}" >> "$GITHUB_OUTPUT"
+          echo "app_version=${APP_VER}" >> "$GITHUB_OUTPUT"
           if [ "${{ github.event_name }}" != "schedule" ]; then
             echo "should_build=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            echo "Release ${TAG} already exists; skipping scheduled build."
+          BODY=$(gh release view "$REL_TAG" --repo "${{ github.repository }}" --json body -q .body 2>/dev/null || true)
+          if echo "$BODY" | grep -q "$SHA"; then
+            echo "Release ${REL_TAG} already contains upstream ${SHA}; skipping scheduled build."
             echo "should_build=false" >> "$GITHUB_OUTPUT"
           else
             echo "should_build=true" >> "$GITHUB_OUTPUT"
@@ -117,7 +121,7 @@ jobs:
           Compress-Archive -Path dist\PeanutsBuilder\* -DestinationPath dist\PeanutsBuilder-Windows-Portable.zip -Force
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (Test-Path $iscc) {
-            & $iscc "/DMyAppVersion=0.1.${{ github.run_number }}" installer\PeanutsBuilder.iss
+            & $iscc "/DMyAppVersion=${{ needs.check-upstream.outputs.app_version }}" installer\PeanutsBuilder.iss
           }
 
       - name: Smoke-test GUI launch and capture Windows screenshot
@@ -148,7 +152,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.check-upstream.outputs.tag_name }}
-          name: Peanuts Native Builder (${{ needs.check-upstream.outputs.tag_name }})
+          name: Peanuts Native Builder ${{ needs.check-upstream.outputs.app_version }} (${{ needs.check-upstream.outputs.tag_name }})
           body: Automated Windows build tracking igawa6/peanuts-native@dev (${{ needs.check-upstream.outputs.upstream_sha }}).
           files: |
             dist/PeanutsBuilder-Windows-Portable.zip
