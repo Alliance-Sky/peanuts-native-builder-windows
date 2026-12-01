@@ -71,11 +71,17 @@ jobs:
         shell: msys2 {0}
         run: |
           set -euo pipefail
-          cmake -G "MinGW Makefiles" -S upstream/dm/peanuts/import -B build-import
+          cmake -G "MinGW Makefiles" -S upstream/dm/peanuts/import -B build-import             -DZLIB_USE_STATIC_LIBS=ON             -DZLIB_LIBRARY="$(cygpath -m /ucrt64/lib/libz.a)"
           cmake --build build-import --target nximport_cli -j"$(nproc)"
           mkdir -p dist/PeanutsBuilder/tools
           cp build-import/nximport_cli.exe dist/PeanutsBuilder/tools/nximport_cli.exe
-          gcc -O2 -Wall -Wextra -mwindows -municode launcher/PeanutsBuilder.c -o dist/PeanutsBuilder/PeanutsBuilder.exe
+          gcc -O2 -Wall -Wextra -static -mwindows -municode launcher/PeanutsBuilder.c -o dist/PeanutsBuilder/PeanutsBuilder.exe
+          echo "=== nximport_cli.exe DLL imports ==="
+          objdump -p dist/PeanutsBuilder/tools/nximport_cli.exe | grep "DLL Name:"
+          if objdump -p dist/PeanutsBuilder/tools/nximport_cli.exe | grep -qiE "zlib|libwinpthread|libgcc"; then
+            echo "ERROR: nximport_cli.exe still depends on MSYS2 DLLs!" >&2
+            exit 1
+          fi
 
       - name: Create bundled Python 3.14 + packer environment
         shell: pwsh
@@ -122,6 +128,8 @@ jobs:
           .\dist\PeanutsBuilder\env\python.exe dist\PeanutsBuilder\upstream\scripts\bananative_env.py
           .\dist\PeanutsBuilder\env\python.exe dist\PeanutsBuilder\upstream\peanuts\scripts\prepare_pc_translator.py
           .\dist\PeanutsBuilder\env\python.exe -m unittest discover -s tests -v
+          $p = Start-Process -FilePath ".\dist\PeanutsBuilder\tools\nximport_cli.exe" -NoNewWindow -Wait -PassThru
+          if ($p.ExitCode -eq -1073741515 -or $p.ExitCode -eq 3221225781) { throw "nximport_cli.exe failed with STATUS_DLL_NOT_FOUND" }
 
       - name: Package portable ZIP and Inno Setup installer
         shell: pwsh
