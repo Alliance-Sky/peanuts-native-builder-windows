@@ -120,19 +120,36 @@ jobs:
             & $iscc "/DMyAppVersion=0.1.${{ github.run_number }}" installer\PeanutsBuilder.iss
           }
 
-      - name: Publish GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Smoke-test GUI launch and capture Windows screenshot
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $tag = "${{ needs.check-upstream.outputs.tag_name }}"
-          $files = @("dist\PeanutsBuilder-Windows-Portable.zip")
-          if (Test-Path "dist\PeanutsBuilder-Setup.exe") {
-            $files += "dist\PeanutsBuilder-Setup.exe"
-          }
-          if (gh release view $tag --repo "${{ github.repository }}" 2>$null) {
-            gh release upload $tag @files --clobber --repo "${{ github.repository }}"
-          } else {
-            gh release create $tag @files --title "Peanuts Native Builder (${tag})" --notes "Automated Windows build tracking igawa6/peanuts-native@dev (${{ needs.check-upstream.outputs.upstream_sha }})." --repo "${{ github.repository }}"
-          }
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          Start-Process -FilePath "dist\PeanutsBuilder\PeanutsBuilder.exe"
+          Start-Sleep -Seconds 5
+          $py = Get-Process -Name python -ErrorAction SilentlyContinue
+          if (-not $py) { throw "PeanutsBuilder GUI did not stay running" }
+          $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+          $bmp.Save("gui-preview.png", [System.Drawing.Imaging.ImageFormat]::Png)
+          $g.Dispose(); $bmp.Dispose()
+          $py | Stop-Process -Force
+
+      - name: Upload Windows GUI screenshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-gui-preview
+          path: gui-preview.png
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.check-upstream.outputs.tag_name }}
+          name: Peanuts Native Builder (${{ needs.check-upstream.outputs.tag_name }})
+          body: Automated Windows build tracking igawa6/peanuts-native@dev (${{ needs.check-upstream.outputs.upstream_sha }}).
+          files: |
+            dist/PeanutsBuilder-Windows-Portable.zip
+            dist/PeanutsBuilder-Setup.exe
