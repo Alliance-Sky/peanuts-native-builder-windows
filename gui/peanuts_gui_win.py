@@ -560,10 +560,27 @@ class PeanutsBuilderApp(ctk.CTk):
         self.update_entry = self._entry(act_row, "Update ver (auto)", width=130)
         self.update_entry.pack(side="left", padx=(0, 8))
 
-        self.jobs_entry = self._entry(act_row, "Jobs (auto)", width=96)
-        self.jobs_entry.pack(side="left", padx=(0, 8))
-        if self.prefs.get("jobs"):
-            self.jobs_entry.insert(0, str(self.prefs["jobs"]))
+        job_choices = ["Jobs: Auto (8)", "Jobs: 2", "Jobs: 4", "Jobs: 6", "Jobs: 8", "Jobs: 12", "Jobs: 16"]
+        self.jobs_menu = ctk.CTkOptionMenu(
+            act_row,
+            values=job_choices,
+            width=132,
+            height=34,
+            corner_radius=8,
+            fg_color=COLORS["btn_bg"],
+            button_color=COLORS["btn_hover"],
+            button_hover_color=COLORS["btn_border"],
+            dropdown_fg_color=COLORS["card_bg"],
+            dropdown_hover_color=COLORS["btn_hover"],
+            dropdown_text_color=COLORS["text_primary"],
+            text_color=COLORS["text_primary"],
+            font=self.font_body,
+            command=lambda _v: self._save_current_prefs(),
+        )
+        saved_jobs = str(self.prefs.get("jobs", "")).strip()
+        init_job = f"Jobs: {saved_jobs}" if f"Jobs: {saved_jobs}" in job_choices else job_choices[0]
+        self.jobs_menu.set(init_job)
+        self.jobs_menu.pack(side="left", padx=(0, 8))
 
         self.serial_entry = self._entry(act_row, "ADB serial (auto)", width=130)
         self.serial_entry.pack(side="left", padx=(0, 8))
@@ -651,11 +668,17 @@ class PeanutsBuilderApp(ctk.CTk):
         self.console.pack(fill="both", expand=True, padx=18, pady=(0, 14))
         self.console.configure(state="disabled")
 
+    def _selected_jobs(self) -> str:
+        val = self.jobs_menu.get()
+        if val.startswith("Jobs: ") and val[6:].isdigit():
+            return val[6:]
+        return ""
+
     def _save_current_prefs(self) -> None:
         self.prefs["theme"] = self.theme_seg.get()
         self.prefs["keys"] = self.keys_entry.get().strip()
         self.prefs["output"] = self.out_entry.get().strip()
-        self.prefs["jobs"] = self.jobs_entry.get().strip()
+        self.prefs["jobs"] = self._selected_jobs()
         save_prefs(self.prefs)
 
     def _set_theme(self, mode: str) -> None:
@@ -846,7 +869,7 @@ class PeanutsBuilderApp(ctk.CTk):
             output_dir=self.out_entry.get(),
             importer_exe=importer_path(),
             update=self.update_entry.get(),
-            jobs=self.jobs_entry.get(),
+            jobs=self._selected_jobs(),
             no_shaders=self.no_shaders_var.get(),
             any_version=self.any_ver_var.get(),
             force_nup=self.force_nup_var.get(),
