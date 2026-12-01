@@ -108,14 +108,14 @@ jobs:
           $ErrorActionPreference = 'Stop'
           Copy-Item -Recurse -Force gui dist\PeanutsBuilder\gui
           New-Item -ItemType Directory -Force dist\PeanutsBuilder\upstream | Out-Null
-          foreach ($dir in @("dm\games", "dm\gfx\nvn", "dm\gfx\tools", "dm\host", "dm\peanuts\profile", "dm\peanuts\reuse", "dm\tools", "peanuts\scripts", "scripts")) {
+          foreach ($dir in @("dm\games", "dm\gfx\nvn", "dm\gfx\tools", "dm\host", "dm\peanuts\profile", "dm\peanuts\reuse", "dm\third_party\ryujinx\src\Ryujinx.Graphics.Shader", "dm\tools", "peanuts\scripts", "scripts")) {
             if (Test-Path "upstream\$dir") {
               $dest = "dist\PeanutsBuilder\upstream\$dir"
               New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null
               Copy-Item -Recurse -Force "upstream\$dir" $dest
             }
           }
-          foreach ($f in @("peanuts\VERSION", "peanuts\games.tsv", "peanuts\games.json", "peanuts\release-titles.txt")) {
+          foreach ($f in @("dm\ios\tools\ios_metal.py", "peanuts\VERSION", "peanuts\games.tsv", "peanuts\games.json", "peanuts\release-titles.txt")) {
             if (Test-Path "upstream\$f") {
               $dest = "dist\PeanutsBuilder\upstream\$f"
               New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null
@@ -134,6 +134,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           .\dist\PeanutsBuilder\env\python.exe dist\PeanutsBuilder\upstream\scripts\bananative_env.py
           .\dist\PeanutsBuilder\env\python.exe dist\PeanutsBuilder\upstream\peanuts\scripts\prepare_pc_translator.py
+          .\dist\PeanutsBuilder\env\python.exe dist\PeanutsBuilder\upstream\dm\gfx\tools\dmsh_chain.py
+          .\dist\PeanutsBuilder\env\python.exe dist\PeanutsBuilder\upstream\dm\gfx\tools\vk_android_build.py --version
           .\dist\PeanutsBuilder\env\python.exe -m unittest discover -s tests -v
           $p = Start-Process -FilePath ".\dist\PeanutsBuilder\tools\nximport_cli.exe" -NoNewWindow -Wait -PassThru
           if ($p.ExitCode -eq -1073741515 -or $p.ExitCode -eq 3221225781) { throw "nximport_cli.exe failed with STATUS_DLL_NOT_FOUND" }
