@@ -326,8 +326,14 @@ def sync_upstream_profiles(repo_dir: Path, log_fn) -> tuple[bool, str]:
             top_prefix = members[0].name.split("/")[0]
             needed = (
                 f"{top_prefix}/dm/games/",
+                f"{top_prefix}/dm/gfx/nvn/",
                 f"{top_prefix}/dm/gfx/tools/dmsh_chain.lock",
+                f"{top_prefix}/dm/peanuts/profile/",
+                f"{top_prefix}/dm/peanuts/reuse/",
                 f"{top_prefix}/peanuts/scripts/",
+                f"{top_prefix}/peanuts/games.tsv",
+                f"{top_prefix}/peanuts/games.json",
+                f"{top_prefix}/peanuts/release-titles.txt",
                 f"{top_prefix}/scripts/",
             )
             filtered = [
@@ -345,7 +351,7 @@ def sync_upstream_profiles(repo_dir: Path, log_fn) -> tuple[bool, str]:
         if not ok:
             return False, msg
 
-        for rel in ("dm/games", "peanuts/scripts", "scripts"):
+        for rel in ("dm/games", "dm/gfx/nvn", "dm/peanuts/profile", "dm/peanuts/reuse", "peanuts/scripts", "scripts"):
             src = extracted / rel
             dst = repo_dir / rel
             if src.is_dir():
@@ -724,18 +730,20 @@ class PeanutsBuilderApp(ctk.CTk):
 
     def _pick_files(self) -> None:
         files = filedialog.askopenfilenames(
+            parent=self,
             title="Select Switch game files",
             filetypes=[("Switch files", "*.nsp *.xci *.nsz *.xcz *.nup"), ("All files", "*.*")],
         )
         if files:
-            self.selected_inputs = list(files)
+            self.selected_inputs = [os.path.normpath(f) for f in files]
             self.input_entry.delete(0, "end")
-            self.input_entry.insert(0, "; ".join(files))
+            self.input_entry.insert(0, "; ".join(self.selected_inputs))
             self._reset_outputs()
 
     def _pick_folder(self) -> None:
-        folder = filedialog.askdirectory(title="Select game folder or dump folder")
+        folder = filedialog.askdirectory(parent=self, title="Select game folder or dump folder")
         if folder:
+            folder = os.path.normpath(folder)
             self.selected_inputs = [folder]
             self.input_entry.delete(0, "end")
             self.input_entry.insert(0, folder)
@@ -743,19 +751,20 @@ class PeanutsBuilderApp(ctk.CTk):
 
     def _pick_keys(self) -> None:
         path = filedialog.askopenfilename(
+            parent=self,
             title="Select prod.keys",
             filetypes=[("Switch keys", "*.keys"), ("All files", "*.*")],
         )
         if path:
             self.keys_entry.delete(0, "end")
-            self.keys_entry.insert(0, path)
+            self.keys_entry.insert(0, os.path.normpath(path))
             self._save_current_prefs()
 
     def _pick_output(self) -> None:
-        folder = filedialog.askdirectory(title="Select output folder")
+        folder = filedialog.askdirectory(parent=self, title="Select output folder")
         if folder:
             self.out_entry.delete(0, "end")
-            self.out_entry.insert(0, folder)
+            self.out_entry.insert(0, os.path.normpath(folder))
             self._save_current_prefs()
 
     def _current_inputs(self) -> list[str]:
@@ -949,7 +958,7 @@ class PeanutsBuilderApp(ctk.CTk):
         if not self.last_pack_out or not Path(self.last_pack_out).is_dir():
             messagebox.showinfo(APP_TITLE, "Build a pack first before exporting for phone.")
             return
-        dest = filedialog.askdirectory(title="Select destination folder (e.g. USB drive or Peanut Roms)")
+        dest = filedialog.askdirectory(parent=self, title="Select destination folder (e.g. USB drive or Peanut Roms)")
         if not dest:
             return
         self._set_busy(True, "Exporting for phone...")

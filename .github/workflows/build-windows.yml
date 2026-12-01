@@ -108,11 +108,18 @@ jobs:
           $ErrorActionPreference = 'Stop'
           Copy-Item -Recurse -Force gui dist\PeanutsBuilder\gui
           New-Item -ItemType Directory -Force dist\PeanutsBuilder\upstream | Out-Null
-          foreach ($dir in @("dm\games", "dm\gfx\tools", "dm\host", "dm\tools", "peanuts\scripts", "scripts")) {
+          foreach ($dir in @("dm\games", "dm\gfx\nvn", "dm\gfx\tools", "dm\host", "dm\peanuts\profile", "dm\peanuts\reuse", "dm\tools", "peanuts\scripts", "scripts")) {
             if (Test-Path "upstream\$dir") {
               $dest = "dist\PeanutsBuilder\upstream\$dir"
               New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null
               Copy-Item -Recurse -Force "upstream\$dir" $dest
+            }
+          }
+          foreach ($f in @("peanuts\VERSION", "peanuts\games.tsv", "peanuts\games.json", "peanuts\release-titles.txt")) {
+            if (Test-Path "upstream\$f") {
+              $dest = "dist\PeanutsBuilder\upstream\$f"
+              New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null
+              Copy-Item -Force "upstream\$f" $dest
             }
           }
           @{
