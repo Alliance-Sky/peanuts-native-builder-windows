@@ -24,8 +24,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          SHA=$(curl -fsSL https://api.github.com/repos/igawa6/peanuts-native/commits/dev | jq -r '.sha[:8]')
-          REL_TAG=$(curl -fsSL https://api.github.com/repos/igawa6/peanuts-native/releases/latest | jq -r '.tag_name')
+          SHA=$(gh api repos/igawa6/peanuts-native/commits/dev --jq '.sha[:8]')
+          REL_TAG=$(gh api repos/igawa6/peanuts-native/releases/latest --jq '.tag_name')
           APP_VER=$(echo "$REL_TAG" | sed -E 's/^v//; s/-.*//')
           echo "upstream_sha=${SHA}" >> "$GITHUB_OUTPUT"
           echo "tag_name=${REL_TAG}" >> "$GITHUB_OUTPUT"
@@ -87,9 +87,8 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          Invoke-WebRequest -Uri "https://micro.mamba.pm/api/micromamba/win-64/latest" -OutFile "micromamba.tar.bz2"
-          tar -xf micromamba.tar.bz2 Library/bin/micromamba.exe
-          .\Library\bin\micromamba.exe create -y -p dist\PeanutsBuilder\env -f upstream\android\environment.yml
+          Invoke-WebRequest -Uri "https://github.com/mamba-org/micromamba-releases/releases/latest/download/micromamba-win-64" -OutFile "micromamba.exe" -MaximumRetryCount 3 -RetryIntervalSec 5
+          .\micromamba.exe create -y -p dist\PeanutsBuilder\env -f upstream\android\environment.yml
           .\dist\PeanutsBuilder\env\python.exe -m pip install --upgrade --no-cache-dir customtkinter
 
       - name: Bundle latest Android Platform Tools (adb)
@@ -147,7 +146,12 @@ jobs:
           Compress-Archive -Path dist\PeanutsBuilder\* -DestinationPath dist\PeanutsBuilder-Windows-Portable.zip -Force
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (Test-Path $iscc) {
-            & $iscc "/DMyAppVersion=${{ needs.check-upstream.outputs.app_version }}" installer\PeanutsBuilder.iss
+            $appVer = "${{ needs.check-upstream.outputs.app_version }}"
+            if (-not $appVer -and (Test-Path "upstream\peanuts\VERSION")) {
+              $appVer = (Get-Content "upstream\peanuts\VERSION" -Raw).Trim()
+            }
+            if (-not $appVer) { $appVer = "0.1.9" }
+            & $iscc "/DMyAppVersion=$appVer" installer\PeanutsBuilder.iss
           }
 
       - name: Smoke-test GUI launch and capture Windows screenshot
