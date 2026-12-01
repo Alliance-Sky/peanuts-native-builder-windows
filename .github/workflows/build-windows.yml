@@ -84,7 +84,17 @@ jobs:
           Invoke-WebRequest -Uri "https://micro.mamba.pm/api/micromamba/win-64/latest" -OutFile "micromamba.tar.bz2"
           tar -xf micromamba.tar.bz2 Library/bin/micromamba.exe
           .\Library\bin\micromamba.exe create -y -p dist\PeanutsBuilder\env -f upstream\android\environment.yml
-          .\dist\PeanutsBuilder\env\python.exe -m pip install --no-cache-dir customtkinter
+          .\dist\PeanutsBuilder\env\python.exe -m pip install --upgrade --no-cache-dir customtkinter
+
+      - name: Bundle latest Android Platform Tools (adb)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Invoke-WebRequest -Uri "https://dl.google.com/android/repository/platform-tools-latest-windows.zip" -OutFile "platform-tools.zip"
+          Expand-Archive -Path "platform-tools.zip" -DestinationPath "platform-tools-tmp" -Force
+          foreach ($f in @("adb.exe", "AdbWinApi.dll", "AdbWinUsbApi.dll")) {
+            Copy-Item -Force "platform-tools-tmp\platform-tools\$f" "dist\PeanutsBuilder\tools\$f"
+          }
 
       - name: Stage GUI and upstream runtime files
         shell: pwsh
