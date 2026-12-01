@@ -293,6 +293,14 @@ def tool_env(repo_dir: Path, base_env: dict[str, str] | None = None) -> dict[str
     if tools_dir.is_dir():
         env["PATH"] = str(tools_dir) + os.pathsep + env["PATH"]
     env["PEANUTS_REPO"] = str(repo_dir)
+    meta = repo_dir / ".builder_upstream.json"
+    if meta.is_file() and "DM_PACKER_COMMIT" not in env:
+        try:
+            sha = json.loads(meta.read_text(encoding="utf-8")).get("sha", "")
+            if sha:
+                env["DM_PACKER_COMMIT"] = sha
+        except Exception:
+            pass
     return env
 
 
@@ -351,11 +359,18 @@ def sync_upstream_profiles(repo_dir: Path, log_fn) -> tuple[bool, str]:
         if not ok:
             return False, msg
 
-        for rel in ("dm/games", "dm/gfx/nvn", "dm/peanuts/profile", "dm/peanuts/reuse", "peanuts/scripts", "scripts"):
+        for rel in (
+            "dm/games", "dm/gfx/nvn", "dm/peanuts/profile", "dm/peanuts/reuse",
+            "peanuts/scripts", "scripts",
+            "peanuts/games.tsv", "peanuts/games.json", "peanuts/release-titles.txt",
+        ):
             src = extracted / rel
             dst = repo_dir / rel
             if src.is_dir():
                 shutil.copytree(src, dst, dirs_exist_ok=True)
+            elif src.is_file():
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dst)
 
         meta = repo_dir / ".builder_upstream.json"
         meta.write_text(json.dumps({"repo": UPSTREAM_REPO, "branch": UPSTREAM_BRANCH, "sha": short_sha}, indent=2))
