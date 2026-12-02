@@ -1,0 +1,11 @@
+<!-- Developed by @davdxpx -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="108" height="108">
+  <rect x="2" y="2" width="104" height="104" rx="24" fill="#1E5B3A"/>
+  <g transform="translate(54 54.5) scale(1.18) translate(-54 -54.5)">
+    <path fill="#FFF6E0" d="M54,16 C66.5,16 74,25 73,36.5 C72.3,44 67,49 63.5,53.5 C67.5,58 75,63 75,72.5 C75,84.5 65.5,93 54,93 C42.5,93 33,84.5 33,72.5 C33,63 40.5,58 44.5,53.5 C41,49 35.7,44 35,36.5 C34,25 41.5,16 54,16 Z"/>
+    <rect x="42" y="28.5" width="24" height="15" rx="3.8" fill="#3B2A1A"/>
+    <rect x="44.4" y="30.9" width="19.2" height="10.2" rx="2.2" fill="#FFD43B"/>
+    <rect x="44" y="61.5" width="20" height="18.5" rx="3.8" fill="#3B2A1A"/>
+    <rect x="46.4" y="63.9" width="15.2" height="13.7" rx="2.2" fill="#FFD43B"/>
+  </g>
+</svg>
