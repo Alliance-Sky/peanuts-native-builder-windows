@@ -91,6 +91,23 @@ jobs:
           .\micromamba.exe create -y -p dist\PeanutsBuilder\env -f upstream\android\environment.yml
           .\dist\PeanutsBuilder\env\python.exe -m pip install --upgrade --no-cache-dir customtkinter
 
+      - name: Pre-compile _nxyaz0 and _nxaes Python C extensions
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          PY_INC="dist/PeanutsBuilder/env/include"
+          PY_DLL_DIR="dist/PeanutsBuilder/env"
+          OUT_DIR="dist/PeanutsBuilder/env/Lib/site-packages"
+          for mod in nxyaz0 nxaes; do
+            gcc -O2 -Wall -shared -static-libgcc               -I"$PY_INC"               "upstream/dm/peanuts/pack_worker/${mod}.c"               -L"$PY_DLL_DIR" -lpython314               -o "$OUT_DIR/_${mod}.pyd"
+            echo "=== _${mod}.pyd DLL imports ==="
+            objdump -p "$OUT_DIR/_${mod}.pyd" | grep "DLL Name:"
+            if objdump -p "$OUT_DIR/_${mod}.pyd" | grep -qiE "libgcc|libwinpthread"; then
+              echo "ERROR: _${mod}.pyd depends on MSYS2 DLLs!" >&2
+              exit 1
+            fi
+          done
+
       - name: Bundle latest Android Platform Tools (adb)
         shell: pwsh
         run: |
@@ -135,6 +152,7 @@ jobs:
           .\dist\PeanutsBuilder\env\python.exe dist\PeanutsBuilder\upstream\peanuts\scripts\prepare_pc_translator.py
           .\dist\PeanutsBuilder\env\python.exe dist\PeanutsBuilder\upstream\dm\gfx\tools\dmsh_chain.py
           .\dist\PeanutsBuilder\env\python.exe dist\PeanutsBuilder\upstream\dm\gfx\tools\vk_android_build.py --version
+          .\dist\PeanutsBuilder\env\python.exe -c "import _nxyaz0, _nxaes; assert _nxyaz0.decode(b'Yaz0\x00\x00\x00\x04\x00\x00\x00\x00\x00\x00\x00\x00\xf0abcd') == b'abcd'; assert len(_nxaes.ecb_decrypt(bytes(16), bytes(16))) == 16; print('ok _nxyaz0 + _nxaes')"
           .\dist\PeanutsBuilder\env\python.exe -m unittest discover -s tests -v
           $p = Start-Process -FilePath ".\dist\PeanutsBuilder\tools\nximport_cli.exe" -NoNewWindow -Wait -PassThru
           if ($p.ExitCode -eq -1073741515 -or $p.ExitCode -eq 3221225781) { throw "nximport_cli.exe failed with STATUS_DLL_NOT_FOUND" }
