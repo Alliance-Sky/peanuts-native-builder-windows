@@ -75,7 +75,8 @@ jobs:
           cmake --build build-import --target nximport_cli -j"$(nproc)"
           mkdir -p dist/PeanutsBuilder/tools
           cp build-import/nximport_cli.exe dist/PeanutsBuilder/tools/nximport_cli.exe
-          gcc -O2 -Wall -Wextra -static -mwindows -municode launcher/PeanutsBuilder.c -o dist/PeanutsBuilder/PeanutsBuilder.exe
+          windres -I launcher launcher/PeanutsBuilder.rc -O coff -o PeanutsBuilder.res.o
+          gcc -O2 -Wall -Wextra -static -mwindows -municode launcher/PeanutsBuilder.c PeanutsBuilder.res.o -o dist/PeanutsBuilder/PeanutsBuilder.exe
           echo "=== nximport_cli.exe DLL imports ==="
           objdump -p dist/PeanutsBuilder/tools/nximport_cli.exe | grep "DLL Name:"
           if objdump -p dist/PeanutsBuilder/tools/nximport_cli.exe | grep -qiE "zlib|libwinpthread|libgcc"; then
@@ -89,7 +90,17 @@ jobs:
           $ErrorActionPreference = 'Stop'
           Invoke-WebRequest -Uri "https://github.com/mamba-org/micromamba-releases/releases/latest/download/micromamba-win-64" -OutFile "micromamba.exe" -MaximumRetryCount 3 -RetryIntervalSec 5
           .\micromamba.exe create -y -p dist\PeanutsBuilder\env -f upstream\android\environment.yml
-          .\dist\PeanutsBuilder\env\python.exe -m pip install --upgrade --no-cache-dir customtkinter
+          .\dist\PeanutsBuilder\env\python.exe -m pip install --no-cache-dir PySide6-Essentials==6.12.1
+          # only what the window uses; the licence texts (the dist-info folders) stay
+          $qt = "dist\PeanutsBuilder\env\Lib\site-packages\PySide6"
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue @(
+            "$qt\*.exe", "$qt\*.pyi", "$qt\opengl32sw.dll", "$qt\Qt6Designer*.dll", "$qt\Qt6QmlCompiler.dll",
+            "$qt\translations", "$qt\metatypes", "$qt\resources", "$qt\include", "$qt\typesystems", "$qt\glue", "$qt\scripts", "$qt\doc", "$qt\lib",
+            "$qt\plugins\qmltooling", "$qt\plugins\qmllint", "$qt\plugins\qmlls", "$qt\plugins\designer", "$qt\plugins\sqldrivers"
+          )
+          foreach ($style in "Material", "Fusion", "Universal", "Imagine", "FluentWinUI3") {
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "$qt\Qt6QuickControls2$style*.dll", "$qt\qml\QtQuick\Controls\$style"
+          }
 
       - name: Pre-compile _nxyaz0 and _nxaes Python C extensions
         shell: msys2 {0}
@@ -168,7 +179,7 @@ jobs:
             if (-not $appVer -and (Test-Path "upstream\peanuts\VERSION")) {
               $appVer = (Get-Content "upstream\peanuts\VERSION" -Raw).Trim()
             }
-            if (-not $appVer) { $appVer = "0.1.9" }
+            if (-not $appVer) { $appVer = "0.1.10" }
             & $iscc "/DMyAppVersion=$appVer" installer\PeanutsBuilder.iss
           }
 

@@ -4,13 +4,6 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-if "tkinter" not in sys.modules:
-    sys.modules["tkinter"] = mock.MagicMock()
-if "customtkinter" not in sys.modules:
-    ctk_stub = mock.MagicMock()
-    ctk_stub.CTk = object
-    sys.modules["customtkinter"] = ctk_stub
-
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gui"))
 import peanuts_gui_win as gui
 
@@ -72,8 +65,22 @@ class BuilderGuiTests(unittest.TestCase):
     def test_parse_progress_line(self):
         self.assertEqual(
             gui.parse_progress_line("progress: 12/40"),
-            {"kind": "determinate", "done": 12, "total": 40, "label": "Splitting shaders"},
+            {"kind": "progress", "step": "find", "done": 12, "total": 40},
         )
+        self.assertEqual(
+            gui.parse_progress_line("progress 500 1000 code"),
+            {"kind": "progress", "step": "code", "done": 500, "total": 1000},
+        )
+        self.assertEqual(
+            gui.parse_progress_line("progress 2310 5480 check"),
+            {"kind": "progress", "step": "make", "done": 2310, "total": 5480},
+        )
+        self.assertEqual(
+            gui.parse_progress_line("  [  31.2s] 0123456789abcdef.nca            4096 / 11220 MiB"),
+            {"kind": "progress", "step": "import", "done": 4096, "total": 11220},
+        )
+        self.assertEqual(gui.parse_progress_line("[RED] no keys file at x"), {"kind": "problem", "text": "no keys file at x"})
+        self.assertIsNone(gui.parse_progress_line("probing the inputs"))
         self.assertEqual(
             gui.parse_progress_line("pack: C:\\games\\0100-work\\android-pack"),
             {"kind": "pack_out", "path": "C:\\games\\0100-work\\android-pack"},
@@ -92,6 +99,80 @@ class BuilderGuiTests(unittest.TestCase):
             ok, msg = gui.check_lock_compatible(a, b)
             self.assertFalse(ok)
             self.assertIn("dmsh_chain.lock", msg)
+
+    def test_overall_progress_only_goes_up(self):
+        steps = gui.build_steps(needs_import=True, no_shaders=False, push=True)
+        self.assertEqual(steps, [key for key, _label, _share in gui.STEPS])
+        seen = [gui.overall_fraction(steps, step, f) for step in steps for f in (0, 0.5, 1)]
+        self.assertEqual(seen, sorted(seen))
+        self.assertEqual((seen[0], seen[-1]), (0.0, 1.0))
+        self.assertEqual(gui.build_steps(needs_import=False, no_shaders=True, push=False), ["code", "finish"])
+        self.assertEqual(gui.overall_fraction(["code"], "import", 1), 0.0)
+
+    def test_problems_in_words(self):
+        title, advice = gui.explain_problem(
+            ["profile 01 has no build for update v9 (the profile supports: v1 (1.0), v2 (1.1)); pass --any-version to pack it anyway"]
+        )
+        self.assertEqual(title, "This update is not supported yet")
+        self.assertIn("Supported: v1 (1.0), v2 (1.1).", advice)
+        self.assertEqual(gui.explain_problem(["no keys file at x"])[0], "prod.keys is missing")
+        self.assertEqual(gui.explain_problem([])[0], "The build did not finish")
+        missing = "FileNotFoundError: [Errno 2] No such file or directory: 'C:\\B\\upstream\\dm\\gfx\\../ios/tools/ios_metal.py'"
+        self.assertEqual(gui.explain_problem([missing, "[RED] pack_android.py failed (exit code 1)"])[0], "A part of the builder is missing")
+
+    PROBE = """C:\\g\\Game [0100000000010000][v0].nsp  (1 title, 0.02s)
+  title 0100000000010000  app 0100000000010000  kind base  version 0  name "Sample: Game"  publisher "Maker"
+  size 0100000000010000  1000  unpack 0  check 0
+C:\\g\\Game (2 titles).nsp  (2 titles, 0.01s)
+  title 0100000000010800  app 0100000000010000  kind update  version 393216  name "Sample: Game"  publisher "Maker"
+  title 0100000000011001  app 0100000000010000  kind dlc  version 0  name ""  publisher ""
+  size 0100000000010800  200  unpack 30  check 0
+  size 0100000000011001  4  unpack 0  check 0
+"""
+
+    def test_a_game_from_its_files(self):
+        titles = gui.parse_probe(self.PROBE)
+        self.assertEqual([t["kind"] for t in titles], ["base", "update", "dlc"])
+        self.assertEqual(titles[2]["file"], "C:\\g\\Game (2 titles).nsp")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            self.assertEqual(gui.describe_game(repo, titles)["support"], "profile")
+            game = repo / "dm" / "games" / "0100000000010000"
+            game.mkdir(parents=True)
+            (game / "game.tsv").write_text("name\tSAMPLE\nbuild\tv393216\t1.4.1\tmain=00\nbuild\tv65536\t?\tmain=01\n")
+            got = gui.describe_game(repo, titles)
+            self.assertEqual((got["name"], got["version"], got["dlc"], got["support"]), ("Sample: Game", "1.4.1", 1, "ready"))
+            self.assertEqual((got["size"], got["unpack"]), (1204, 30))
+            self.assertEqual(gui.support(repo, "0100000000010000", 1)["support"], "version")
+            self.assertEqual(gui.list_games(repo), [{"app": "0100000000010000", "name": "SAMPLE", "versions": "1.4.1, v65536"}])
+            rules = repo / "peanuts" / "scripts" / "peanuts_build.py"
+            rules.parent.mkdir(parents=True)
+            rules.write_text("import sys\nPC_DECODE = {}\ndef check_device_steps(app): sys.exit('not here')\n")
+            self.assertEqual(gui.support(repo, "0100000000010000", 393216)["support"], "phone")
+        self.assertEqual(gui.describe_game(Path("."), titles[1:])["problem"], "base")
+        other = [{**titles[0], "app": "0100000000020000"}]
+        self.assertEqual(gui.describe_game(Path("."), titles + other)["problem"], "several")
+
+    def test_a_stopped_import_leaves_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            nup = Path(tmp) / "Game [0100000000010000][v0].nup"
+            (Path(tmp) / f"{nup.name}.tmp").write_bytes(b"half")
+            unpack = Path(tmp) / f".{nup.name}.tmp.unpack"
+            unpack.mkdir()
+            (unpack / "base.nca").write_bytes(b"x")
+            keep = Path(tmp) / "Game.nsp"
+            keep.write_bytes(b"game")
+            gui.drop_unfinished_import(nup)
+            self.assertEqual([p.name for p in Path(tmp).iterdir()], ["Game.nsp"])
+
+    def test_tool_check_and_devices(self):
+        rows = gui.parse_tool_check("ok Python 3.14: 3.14.10 (C:\\x)\n[RED] spirv-val: not found\nok lz4\n[RED] Tk (the window): missing\n")
+        self.assertEqual([(r["name"], r["ok"]) for r in rows], [("Python 3.14", True), ("spirv-val", False), ("lz4", True)])
+        text = "* daemon started successfully\nList of devices attached\nabc  device product:p model:AYN_Thor device:d\nxyz  unauthorized\n"
+        self.assertEqual(
+            gui.parse_adb_devices(text),
+            [{"serial": "abc", "name": "AYN Thor", "ready": True}, {"serial": "xyz", "name": "xyz", "ready": False}],
+        )
 
 
 

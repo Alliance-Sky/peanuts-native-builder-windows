@@ -1,0 +1,1028 @@
+# Developed by @davdxpx
+"""The builder's window: the state the QML in qml/ shows, and the work it starts (peanuts_gui_win.py has the parts without a window)."""
+from __future__ import annotations
+
+import ctypes
+import os
+import queue
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+from PySide6.QtCore import (
+    Property, QAbstractListModel, QByteArray, QModelIndex, QObject, QPointF, QRectF, QSize, Qt, QTimer, QUrl, Signal, Slot,
+)
+from PySide6.QtGui import QBrush, QColor, QDesktopServices, QFont, QGuiApplication, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtQml import QQmlApplicationEngine, qmlRegisterType
+from PySide6.QtQuick import QQuickImageProvider, QQuickPaintedItem, QQuickWindow
+from PySide6.QtSvg import QSvgRenderer
+
+import peanuts_gui_win as core
+
+QML = Path(__file__).resolve().parent / "qml"
+WINDOWS = sys.platform == "win32"
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+PROJECT_URL = f"https://github.com/{core.UPSTREAM_REPO}"
+LINKS = {"releases": core.RELEASES_URL, "project": PROJECT_URL}
+OPTIONS = {"update": "", "anyVersion": False, "forceNup": False, "noShaders": False, "dryRun": False, "push": False, "serial": ""}
+PREFS = {"theme": "System", "motion": "System", "keys": "", "output": "", "jobs": "", "window": ""}
+
+
+def gigabytes(n: int) -> str:
+    return f"{n / 1073741824:.1f} GB"
+
+
+def local_paths(urls) -> list[str]:
+    """The files and folders a dialog or a drop names, as Windows paths."""
+    return [os.path.normpath(QUrl(u).toLocalFile()) for u in urls if QUrl(u).isLocalFile()]
+
+
+def run_quiet(cmd: list[str], **kw) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=NO_WINDOW, **kw
+    )
+
+
+# ---- Pictures ----
+
+
+class Icons(QQuickImageProvider):
+    """image://icon/<name>/<ink>/<kernel>: an icon of qml/icons, its shell in the ink and its kernel in the kernel colour."""
+
+    def __init__(self) -> None:
+        super().__init__(QQuickImageProvider.ImageType.Image)
+
+    def requestImage(self, ident: str, size: QSize, requested: QSize) -> QImage:
+        name, ink, kernel = ident.split("/")
+        svg = (QML / "icons" / f"{name}.svg").read_text(encoding="utf-8")
+        svg = svg.replace("var(--pi-kernel, currentColor)", f"#{kernel}").replace("currentColor", f"#{ink}")
+        return draw_svg(svg.encode(), requested if requested.width() > 0 else QSize(24, 24))
+
+
+class Art(QQuickImageProvider):
+    """image://art/<name>: a drawing of qml/art; image://art/tile/<alpha>: the background's repeating tile of peanuts."""
+
+    TILE = (124, 192)  # one step across, two rows down: BananaGrid's STEP_DP and 2 x ROW_DP
+    PEANUT = 76
+
+    def __init__(self) -> None:
+        super().__init__(QQuickImageProvider.ImageType.Image)
+
+    def requestImage(self, ident: str, size: QSize, requested: QSize) -> QImage:
+        name, _, alpha = ident.partition("/")
+        if name != "tile":
+            return draw_svg((QML / "art" / f"{name}.svg").read_bytes(), requested if requested.width() > 0 else QSize(108, 108))
+        w, h = self.TILE
+        scale = requested.width() / w if requested.width() > 0 else 1.0
+        image = QImage(round(w * scale), round(h * scale), QImage.Format.Format_ARGB32_Premultiplied)
+        image.fill(Qt.GlobalColor.transparent)
+        renderer = QSvgRenderer(QByteArray((QML / "art" / "peanut.svg").read_bytes()))
+        p = QPainter(image)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.scale(scale, scale)
+        p.setOpacity(int(alpha) / 255)
+        half = self.PEANUT / 2
+        # every peanut also as its neighbour tiles draw it, so the edges meet
+        for row, (y, shift, tilt) in enumerate(((h / 4, w / 2, 28), (3 * h / 4, 0, -8))):
+            for dx in (-w, 0, w):
+                for dy in (-h, 0, h):
+                    p.save()
+                    p.translate(shift + dx, y + dy)
+                    p.rotate(tilt)
+                    renderer.render(p, QRectF(-half, -half, 2 * half, 2 * half))
+                    p.restore()
+        p.end()
+        return image
+
+
+class Covers(QQuickImageProvider):
+    """image://cover/<number>/<radius>: the chosen game's picture with round corners (the corners in thousandths of its side)."""
+
+    def __init__(self) -> None:
+        super().__init__(QQuickImageProvider.ImageType.Image)
+        self.picture = QImage()
+
+    def requestImage(self, ident: str, size: QSize, requested: QSize) -> QImage:
+        side = max(1, requested.width())
+        out = QImage(side, side, QImage.Format.Format_ARGB32_Premultiplied)
+        out.fill(Qt.GlobalColor.transparent)
+        if self.picture.isNull():
+            return out
+        radius = side * int(ident.split("/")[1]) / 1000
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(0, 0, side, side), radius, radius)
+        scaled = self.picture.scaled(
+            side, side, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation
+        )
+        p = QPainter(out)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setBrush(QBrush(scaled))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawPath(path)
+        p.end()
+        return out
+
+
+def draw_svg(data: bytes, size: QSize) -> QImage:
+    image = QImage(size, QImage.Format.Format_ARGB32_Premultiplied)
+    image.fill(Qt.GlobalColor.transparent)
+    p = QPainter(image)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    QSvgRenderer(QByteArray(data)).render(p)
+    p.end()
+    return image
+
+
+class Peanut(QQuickPaintedItem):
+    """The app's peanut (dev.peanuts.ui.PeanutArt, 108 units across): a crack runs down it, then its halves swing apart and show the kernels."""
+
+    ZIG = ((54, 18), (57, 27), (51, 36), (57, 45), (52, 54), (57, 63), (51, 72), (56, 81), (54, 92))
+    openChanged = Signal()
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setAntialiasing(True)
+        self._open = 0.0
+        self.shell = path_of(
+            "M54 20C65 20 71 29 69 39C68 46 62 50 58 54C62 58 69 62 70 71C72 82 65 90 54 90C43 90 36 82 38 71"
+            "C39 62 46 58 50 54C46 50 40 46 39 39C37 29 43 20 54 20Z"
+        )
+        self.shade = path_of("M58 54C62 58 69 62 70 71C72 82 65 90 54 90C49 90 45 88 42 85C50 85 59 80 61 70C63 62 60 56 58 54Z")
+        self.left, self.right = QPainterPath(QPointF(0, 0)), QPainterPath(QPointF(108, 0))
+        for side in (self.left, self.right):
+            for x, y in self.ZIG:
+                side.lineTo(x, y)
+        self.left.lineTo(0, 108)
+        self.right.lineTo(108, 108)
+        self.left.closeSubpath()
+        self.right.closeSubpath()
+
+    def _get_open(self) -> float:
+        return self._open
+
+    def _set_open(self, value: float) -> None:
+        value = min(1.0, max(0.0, value))
+        if value != self._open:
+            self._open = value
+            self.openChanged.emit()
+            self.update()
+
+    open = Property(float, _get_open, _set_open, notify=openChanged)
+
+    def paint(self, p: QPainter) -> None:
+        side = min(self.width(), self.height())
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.translate(self.width() / 2, self.height() / 2)
+        p.scale(side / 108 * 1.16, side / 108 * 1.16)  # the shell is 70 of the 108 units high
+        p.translate(-54, -55)
+        crack, swing = min(1.0, self._open / 0.4), max(0.0, (self._open - 0.4) / 0.6)
+        angle = 30 * swing * swing * (3 - 2 * swing)
+        if swing <= 0:
+            self._shell(p)  # still closed: one shell, so no hairline shows between two clipped halves
+        else:
+            p.save()
+            p.setOpacity(p.opacity() * min(1.0, swing * 2))
+            for body, light in (((45, 27, 18, 24), (49, 30, 5, 10)), ((44, 58, 20, 26), (48, 62, 6, 11))):
+                for rect, colour in ((body, "#B5532A"), (light, "#D9825A")):
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.setBrush(QColor(colour))
+                    p.drawEllipse(QRectF(*rect))
+            p.restore()
+            for half, turn in ((self.left, -angle), (self.right, angle)):
+                p.save()
+                p.translate(54, 90)
+                p.rotate(turn)
+                p.translate(-54, -90)
+                p.setClipPath(half)
+                self._shell(p)
+                p.restore()
+        if crack > 0 and swing < 1:
+            p.save()
+            p.setClipPath(self.shell)
+            p.setOpacity(p.opacity() * (1 - swing))
+            p.setPen(QPen(QColor("#5E3A17"), 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawPath(self._seam(18 + (92 - 18) * crack))
+            p.restore()
+
+    def _seam(self, end: float) -> QPainterPath:
+        seam = QPainterPath(QPointF(*self.ZIG[0]))
+        for (x0, y0), (x1, y1) in zip(self.ZIG, self.ZIG[1:]):
+            if y1 > end:
+                f = (end - y0) / (y1 - y0)
+                seam.lineTo(x0 + (x1 - x0) * f, end)
+                break
+            seam.lineTo(x1, y1)
+        return seam
+
+    def _shell(self, p: QPainter) -> None:
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor("#D9A066"))
+        p.drawPath(self.shell)
+        p.setBrush(QColor("#C08A52"))
+        p.drawPath(self.shade)
+        p.setPen(QPen(QColor("#8C5A2B"), 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawPath(self.shell)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor("#8C5A2B"))
+        for x, y, w, h in ((48, 27.2, 4.4, 5.6), (60, 30.7, 3.6, 4.6), (46, 65.7, 3.6, 4.6), (59, 72.2, 4.4, 5.6)):
+            p.drawEllipse(QRectF(x, y, w, h))
+
+
+class Ring(QQuickPaintedItem):
+    """A ring and an arc of span degrees on it, from the top (the window turns it)."""
+
+    changed = Signal()
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setAntialiasing(True)
+        self._span, self._thickness = 90.0, 3.0
+        self._colour, self._track = QColor("#F2B705"), QColor(0, 0, 0, 0)
+        self.changed.connect(self.update)
+
+    def _prop(kind, name, changed=changed):
+        def get(self):
+            return getattr(self, name)
+
+        def put(self, value):
+            if value != getattr(self, name):
+                setattr(self, name, value)
+                self.changed.emit()
+
+        return Property(kind, get, put, notify=changed)
+
+    span = _prop(float, "_span")
+    thickness = _prop(float, "_thickness")
+    colour = _prop(QColor, "_colour")
+    track = _prop(QColor, "_track")
+    del _prop
+
+    def paint(self, p: QPainter) -> None:
+        inset = self._thickness / 2 + 0.5
+        box = QRectF(inset, inset, self.width() - 2 * inset, self.height() - 2 * inset)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(QPen(self._track, self._thickness))
+        p.drawEllipse(box)
+        p.setPen(QPen(self._colour, self._thickness, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawArc(box, 90 * 16, int(-self._span * 16))
+
+
+def path_of(data: str) -> QPainterPath:
+    """A path of absolute M, C and Z commands."""
+    path = QPainterPath()
+    for part in data.replace("Z", "|Z").replace("M", "|M").replace("C", "|C").split("|"):
+        n = [float(v) for v in part[1:].split()]
+        if part[:1] == "M":
+            path.moveTo(*n)
+        elif part[:1] == "C":
+            path.cubicTo(*n)
+        elif part[:1] == "Z":
+            path.closeSubpath()
+    return path
+
+
+# ---- The log ----
+
+
+class Log(QAbstractListModel):
+    """The lines the tools print. A count that goes on replaces its last line, so a long build stays readable."""
+
+    TEXT, TONE = Qt.ItemDataRole.UserRole + 1, Qt.ItemDataRole.UserRole + 2
+    countChanged = Signal()
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.lines: list[str] = []
+        self._counting = ""
+
+    def rowCount(self, parent=QModelIndex()) -> int:
+        return 0 if parent.isValid() else len(self.lines)
+
+    def roleNames(self) -> dict:
+        return {self.TEXT: QByteArray(b"line"), self.TONE: QByteArray(b"tone")}
+
+    def data(self, index, role=Qt.ItemDataRole.DisplayRole):
+        line = self.lines[index.row()]
+        return self.tone(line) if role == self.TONE else line
+
+    @staticmethod
+    def tone(line: str) -> str:
+        if line.startswith(("[RED]", "[ERROR]")):
+            return "bad"
+        if line.startswith("[YELLOW]"):
+            return "warn"
+        return "quiet" if line.startswith(("+ ", "$ ")) else ""
+
+    def add(self, line: str, counting: str = "") -> None:
+        if counting and counting == self._counting:
+            self.lines[-1] = line
+            row = self.index(len(self.lines) - 1)
+            self.dataChanged.emit(row, row)
+            return
+        self._counting = counting
+        n = len(self.lines)
+        self.beginInsertRows(QModelIndex(), n, n)
+        self.lines.append(line)
+        self.endInsertRows()
+        self.countChanged.emit()
+
+    def clear(self) -> None:
+        self.beginResetModel()
+        self.lines.clear()
+        self._counting = ""
+        self.endResetModel()
+        self.countChanged.emit()
+
+    count = Property(int, rowCount, notify=countChanged)
+
+
+# ---- The window's state ----
+
+
+class Backend(QObject):
+    """What the window shows and starts. Only the window's thread changes it; work runs on threads and comes back through _call."""
+
+    stateChanged = Signal()
+    gameChanged = Signal()
+    progressChanged = Signal()
+    problemChanged = Signal()
+    resultChanged = Signal()
+    optionsChanged = Signal()
+    prefsChanged = Signal()
+    lookChanged = Signal()
+    toolsChanged = Signal()
+    profilesChanged = Signal()
+    devicesChanged = Signal()
+    busyChanged = Signal()
+    toast = Signal(str)
+    finished = Signal()
+    _call = Signal(object)
+
+    def __init__(self, repo_dir: Path | None = None, parent=None) -> None:
+        super().__init__(parent)
+        self.repo_dir = repo_dir or core.upstream_root()
+        saved = core.load_saved_prefs()
+        self._prefs = {**PREFS, **{k: saved[k] for k in PREFS if isinstance(saved.get(k), str)}}
+        if self._prefs["theme"] not in ("System", "Light", "Dark"):
+            self._prefs["theme"] = "System"
+        self._state = "empty"
+        self._inputs: list[str] = []
+        self._game: dict = {}
+        self._progress: dict = {}
+        self._problem: dict = {}
+        self._result: dict = {}
+        self._options = dict(OPTIONS)
+        self._tools: dict = {"state": "", "rows": []}
+        self._profiles: dict = {"state": "", "message": "", "sha": "", "games": []}
+        self._devices: dict = {"state": "", "list": []}
+        self._busy = ""
+        self._log = Log(self)
+        self.covers = Covers()
+        self._cover_number = 0
+        self._cover_dir = tempfile.TemporaryDirectory(prefix="peanuts_cover_")
+        self._read_number = 0
+        self._lines: queue.Queue = queue.Queue()
+        self._job = None  # the process that runs, or None
+        self._stopping = False
+        self._problems: list[str] = []
+        self._steps: list[str] = []
+        self._started = 0.0
+        self._importing = ""  # the .nup an import writes now
+
+        self._call.connect(self._run_call, Qt.ConnectionType.QueuedConnection)
+        self._drain = QTimer(self, interval=80, timeout=self._drain_lines)
+        self._clock = QTimer(self, interval=1000, timeout=self.progressChanged.emit)
+        hints = QGuiApplication.styleHints()
+        hints.colorSchemeChanged.connect(self.lookChanged)
+        self._apply_theme()
+        self._load_profiles()
+
+    # -- what QML reads --
+
+    state = Property(str, lambda self: self._state, notify=stateChanged)
+    game = Property("QVariantMap", lambda self: self._game, notify=gameChanged)
+    problem = Property("QVariantMap", lambda self: self._problem, notify=problemChanged)
+    result = Property("QVariantMap", lambda self: self._result, notify=resultChanged)
+    options = Property("QVariantMap", lambda self: self._options, notify=optionsChanged)
+    prefs = Property("QVariantMap", lambda self: self._prefs, notify=prefsChanged)
+    tools = Property("QVariantMap", lambda self: self._tools, notify=toolsChanged)
+    profiles = Property("QVariantMap", lambda self: self._profiles, notify=profilesChanged)
+    devices = Property("QVariantMap", lambda self: self._devices, notify=devicesChanged)
+    busy = Property(str, lambda self: self._busy, notify=busyChanged)  # "": nothing runs; export, check
+    log = Property(QObject, lambda self: self._log, constant=True)
+
+    def _read_progress(self) -> dict:
+        seconds = int(time.monotonic() - self._started) if self._started else 0
+        return {**self._progress, "elapsed": f"{seconds // 60}:{seconds % 60:02d}"}
+
+    progress = Property("QVariantMap", _read_progress, notify=progressChanged)
+
+    def _is_dark(self) -> bool:
+        if self._prefs["theme"] != "System":
+            return self._prefs["theme"] == "Dark"
+        return QGuiApplication.styleHints().colorScheme() == Qt.ColorScheme.Dark
+
+    dark = Property(bool, _is_dark, notify=lookChanged)
+    reduced = Property(bool, lambda self: self._prefs["motion"] == "Reduced" or not system_animations(), notify=lookChanged)
+
+    @Property(str, notify=prefsChanged)
+    def keysFile(self) -> str:
+        saved = self._prefs["keys"]
+        return saved if saved and Path(saved).is_file() else core.default_keys_path()
+
+    @Property(str, constant=True)
+    def version(self) -> str:
+        try:
+            return (self.repo_dir / "peanuts" / "VERSION").read_text(encoding="utf-8").strip()
+        except OSError:
+            return ""
+
+    # -- small helpers --
+
+    def _set(self, name: str, value) -> None:
+        setattr(self, f"_{name}", value)
+        getattr(self, f"{name}Changed").emit()
+
+    @Slot(object)
+    def _run_call(self, fn) -> None:
+        fn()
+
+    def _work(self, work, then) -> None:
+        """Runs work on a thread, then then(its result) here; an exception comes as the result."""
+
+        def go() -> None:
+            try:
+                got = work()
+            except Exception as exc:
+                got = exc
+            self._call.emit(lambda: then(got))
+
+        threading.Thread(target=go, daemon=True).start()
+
+    def _apply_theme(self) -> None:
+        scheme = {"Light": Qt.ColorScheme.Light, "Dark": Qt.ColorScheme.Dark}.get(self._prefs["theme"], Qt.ColorScheme.Unknown)
+        QGuiApplication.styleHints().setColorScheme(scheme)
+        self.lookChanged.emit()
+
+    @Slot(str, "QVariant")
+    def setPref(self, name: str, value) -> None:
+        self._prefs = {**self._prefs, name: value}
+        core.save_prefs({**core.load_saved_prefs(), **self._prefs})
+        self.prefsChanged.emit()
+        if name in ("theme", "motion"):
+            self._apply_theme()
+        if name == "keys" and self._inputs and self._state in ("empty", "failed"):
+            self._read_inputs()
+        if name == "output":
+            self._refresh_space()
+
+    @Slot(str, "QVariant")
+    def setOption(self, name: str, value) -> None:
+        self._options = {**self._options, name: value}
+        self.optionsChanged.emit()
+        if name == "update":
+            self._refresh_support()
+        if name == "push" and value and not self._devices["state"]:
+            self.findDevices()
+
+    def _refresh_support(self) -> None:
+        app, updates = self._game.get("app"), self._game.get("updates")
+        if not app:
+            return
+        picked = self._options["update"] or (updates[0]["version"] if updates else 0)
+        version = None if self._game["kind"] != "files" and not updates else int(picked)
+        self._work(
+            lambda: core.support(self.repo_dir, app, version),
+            lambda got: isinstance(got, dict) and self._game.get("app") == app and self._set("game", {**self._game, **got}),
+        )
+
+    @Slot(str)
+    def open(self, link: str) -> None:
+        QDesktopServices.openUrl(QUrl(LINKS[link]))
+
+    @Slot("QVariant")
+    def chooseKeys(self, url) -> None:
+        for path in local_paths([url]):
+            self.setPref("keys", path)
+
+    @Slot("QVariant")
+    def chooseOutput(self, url) -> None:
+        for path in local_paths([url]):
+            self.setPref("output", path)
+
+    @Slot()
+    def copyLog(self) -> None:
+        QGuiApplication.clipboard().setText("\n".join(self._log.lines))
+        self.toast.emit("Log copied")
+
+    # -- choosing a game --
+
+    @Slot("QVariantList")
+    def addFiles(self, urls) -> None:
+        paths = local_paths(urls)
+        keys = [p for p in paths if p.lower().endswith(".keys")]
+        if keys:
+            self.setPref("keys", keys[0])
+            self.toast.emit("prod.keys chosen")
+        paths = [p for p in paths if p not in keys]
+        if not paths or self._state in ("building", "reading") or self._busy:
+            return
+        # More files for the game that is shown (its update, its DLC) join it, unless it is finished
+        add = self._state == "ready" and self._game.get("kind") == "files" and all(core.collect_import_files([p]) for p in paths)
+        self._inputs = [*self._inputs, *(p for p in paths if p not in self._inputs)] if add else paths
+        self._read_inputs()
+
+    @Slot()
+    def clearGame(self) -> None:
+        self._read_number += 1
+        self._inputs = []
+        self._set("game", {})
+        self._set("problem", {})
+        self._set("result", {})
+        self._set("options", dict(OPTIONS, push=self._options["push"], serial=self._options["serial"]))
+        self._set("state", "empty")
+
+    def _read_inputs(self) -> None:
+        self._read_number += 1
+        number, inputs, keys = self._read_number, list(self._inputs), self.keysFile
+        self._set("problem", {})
+        self._set("options", {**self._options, "update": ""})
+        self._set("state", "reading")
+
+        def then(got) -> None:
+            if number != self._read_number:
+                return  # other files were chosen meanwhile
+            if isinstance(got, Exception):
+                got = {"problem": ("The game files could not be read", str(got))}
+            if got.get("problem"):
+                title, advice = got["problem"]
+                self._set("problem", {"title": title, "advice": advice, "keys": bool(got.get("needKeys"))})
+                self._set("state", "empty")
+                return
+            picture = got.pop("picture", None)
+            self.covers.picture = picture or QImage()
+            self._cover_number += 1
+            got["cover"] = f"image://cover/{self._cover_number}" if picture else ""
+            self._set("game", got)
+            self._refresh_space()
+            self._set("state", "ready")
+
+        self._work(lambda: self._inspect(inputs, keys), then)
+
+    def _inspect(self, inputs: list[str], keys: str) -> dict:
+        """On a thread: what the chosen files are. {"problem": (what happened, what to do)} when they cannot be built."""
+        first = Path(inputs[0])
+        if len(inputs) == 1 and first.is_file() and first.suffix.lower() == ".nup":
+            return self._inspect_nup(first)
+        if len(inputs) == 1 and first.is_dir() and (first / "base" / "exefs").is_dir():
+            return self._inspect_dump(first)
+        files = core.collect_import_files(inputs)
+        if not files:
+            return {"problem": ("No game files there", "Add .nsp, .xci, .nsz or .xcz files, a .nup, or a dump folder with base/exefs.")}
+        importer = core.importer_path()
+        if not importer:
+            return {"problem": ("The importer is missing", "Extract the full archive again, or install the latest release.")}
+        if not keys:
+            return {"problem": ("prod.keys is missing", "Choose your own prod.keys, the files are read right after."), "needKeys": True}
+        probe = run_quiet([str(importer), "--keys", keys, "probe", *files])
+        titles = core.parse_probe(probe.stdout)
+        if not titles:
+            return {"problem": core.explain_problem(["probe failed"]), "needKeys": True}
+        game = core.describe_game(self.repo_dir, titles)
+        if game["problem"]:
+            return {"problem": core.explain_problem(["no base game" if game["problem"] == "base" else "several games"])}
+        return {**game, "kind": "files", "files": len(files), "picture": self._read_cover(importer, keys, game)}
+
+    def _read_cover(self, importer: Path, keys: str, game: dict) -> QImage | None:
+        out = Path(self._cover_dir.name) / f"{game['app']}.png"
+        if not out.is_file():
+            run_quiet([str(importer), "--keys", keys, "icon", game["baseFile"], game["app"], str(out)])
+        picture = QImage(str(out))
+        return None if picture.isNull() else picture
+
+    def _inspect_nup(self, nup: Path) -> dict:
+        tags = core.RE_TAG.findall(nup.stem)
+        app = next((t.strip()[1:-1].upper() for t in tags if len(t.strip()) == 18), "")
+        number = next((int(t.strip()[2:-1]) for t in tags if t.strip()[1:2] == "v" and t.strip()[2:-1].isdigit()), None)
+        picture = QImage(str(nup.with_suffix(".png")))
+        builds = core.profile_builds(self.repo_dir, app) if app else {}
+        return {
+            "problem": "", "kind": "nup", "app": app, "name": core.clean_game_folder_name(nup), "publisher": "",
+            "version": builds.get(number, f"v{number}" if number else ""), "updates": [], "dlc": 0, "size": nup.stat().st_size,
+            "picture": None if picture.isNull() else picture,
+            **(core.support(self.repo_dir, app, number) if app else {"support": "ready", "supported": ""}),
+        }
+
+    def _inspect_dump(self, dump: Path) -> dict:
+        app = next((t.strip()[1:-1].upper() for t in core.RE_TAG.findall(dump.name) if len(t.strip()) == 18), "")
+        builds = core.profile_builds(self.repo_dir, app) if app else {}
+        updates = dump / "updates"
+        numbers = sorted((int(d.name) for d in updates.iterdir() if d.is_dir() and d.name.isdigit()), reverse=True) if updates.is_dir() else []
+        newest = numbers[0] if numbers else None
+        return {
+            "problem": "", "kind": "dump", "app": app, "name": core.clean_game_folder_name(dump), "publisher": "",
+            "version": builds.get(newest, f"v{newest}" if newest else ""), "dlc": 0, "picture": None,
+            "updates": [{"version": n, "label": builds.get(n, f"v{n}")} for n in numbers],
+            **(core.support(self.repo_dir, app, newest) if app else {"support": "ready", "supported": ""}),
+        }
+
+    def _refresh_space(self) -> None:
+        """What the import writes against what is free where it writes (only a game from its files is imported)."""
+        if self._game.get("kind") != "files":
+            return
+        target = self._prefs["output"] or str(Path(self._game["baseFile"]).parent)
+        need = self._game["size"] + self._game["unpack"]
+        try:
+            free = shutil.disk_usage(target).free
+        except OSError:
+            free = None
+        self._set("game", {
+            **self._game, "need": gigabytes(need), "free": gigabytes(free) if free is not None else "",
+            "tight": free is not None and free < need,
+        })
+
+    # -- building --
+
+    @Slot()
+    def build(self) -> None:
+        if not self._inputs or self._job or self._state in ("building", "reading"):
+            return
+        o = self._options
+        try:
+            cmd = core.build_command(
+                python_exe=sys.executable, repo_dir=self.repo_dir, inputs=self._inputs, keys_path=self.keysFile,
+                output_dir=self._prefs["output"], importer_exe=core.importer_path(), update=str(o["update"]),
+                jobs=self._prefs["jobs"], no_shaders=o["noShaders"], any_version=o["anyVersion"], force_nup=o["forceNup"],
+                dry_run=o["dryRun"], push_adb=o["push"], serial=o["serial"],
+            )
+        except ValueError as exc:
+            self.toast.emit(str(exc))
+            return
+        if self._prefs["output"]:
+            try:
+                Path(self._prefs["output"]).mkdir(parents=True, exist_ok=True)
+            except OSError:
+                self.toast.emit("The folder to save to cannot be made. Choose another one in Files")
+                return
+        self._steps = core.build_steps(self._game.get("kind") == "files", o["noShaders"], o["push"])
+        self._importing = ""
+        self._log.clear()
+        self._problems = []
+        self._set("result", {})
+        self._set("problem", {})
+        self._show_step(self._steps[0])
+        self._set("state", "building")
+        self._start(cmd, self._build_line, self._build_done)
+
+    def _show_step(self, step: str, done: int = 0, total: int = 0) -> None:
+        if step not in self._steps:
+            return
+        at, before = self._steps.index(step), self._progress.get("step")
+        if self._state == "building" and before in self._steps and at < self._steps.index(before):
+            return  # a late count of a step that is over
+        labels = {key: label for key, label, _share in core.STEPS}
+        now = time.monotonic()
+        times = dict(self._progress.get("times", {})) if self._state == "building" else {}
+        times.setdefault(step, now)
+        fraction = min(1.0, done / total) if total > 0 else 0.0
+        rows = []
+        for i, key in enumerate(self._steps):
+            took = ""
+            if i < at and key in times:
+                end = min((t for t in times.values() if t > times[key]), default=now)
+                took = f"{int(end - times[key]) // 60}:{int(end - times[key]) % 60:02d}"
+            rows.append({"label": labels[key], "state": "done" if i < at else "now" if i == at else "next", "took": took})
+        whole = core.overall_fraction(self._steps, step, fraction)
+        self._set("progress", {
+            "step": step, "label": labels[step], "rows": rows, "times": times, "fraction": fraction, "counted": total > 0,
+            "count": f"{done:,} of {total:,}" if total > 0 and step in ("find", "make") else "",
+            "overall": whole, "percent": int(whole * 100),
+        })
+
+    def _build_line(self, line: str) -> None:
+        hint = core.parse_progress_line(line)
+        kind = hint["kind"] if hint else ""
+        self._log.add(line, hint["step"] if kind == "progress" else "")
+        if kind == "progress":
+            self._show_step(hint["step"], hint["done"], hint["total"])
+        elif kind == "step" and hint["step"] != self._progress.get("step"):
+            self._show_step(hint["step"])
+        elif kind == "problem":
+            self._problems.append(hint["text"])
+        elif kind == "pack_out":
+            self._result["pack"] = hint["path"]
+        elif kind == "game_out":
+            self._result["game"] = hint["path"]
+        elif line.startswith("importing into "):
+            self._importing = line[len("importing into "):].strip()
+
+    def _build_done(self, code: int | None) -> None:
+        took = int(time.monotonic() - self._started)
+        self._started = 0.0
+        if code == 0:
+            self._set("result", {
+                **self._result, "took": f"{took // 60} min {took % 60} s" if took >= 60 else f"{took} s",
+                "dryRun": self._options["dryRun"], "pushed": self._options["push"] and not self._options["dryRun"],
+                "ready": Path(self._result.get("pack", "")).is_dir() if self._result.get("pack") else False,
+            })
+            self._set("state", "done")
+        else:
+            if self._stopping and self._importing:
+                self._work(lambda nup=self._importing: core.drop_unfinished_import(Path(nup)), lambda _got: None)
+            # the [RED] lines, and the last lines before them for what a tool said when it fell over
+            title, advice = core.explain_problem(["stopped"] if self._stopping else self._log.lines[-40:] + self._problems)
+            self._log.add("Stopped." if self._stopping else f"Exited with code {code}.")
+            self._set("problem", {"title": title, "advice": advice, "stopped": self._stopping})
+            self._set("state", "failed")
+        self.finished.emit()
+
+    def _start(self, cmd: list[str], on_line, on_done) -> None:
+        """Runs a tool; its lines and its end come back here in order."""
+        self._stopping = False
+        self._started = time.monotonic()
+        self._lines = lines = queue.Queue()
+        self._on_line, self._on_done = on_line, on_done
+        self._log.add("$ " + subprocess.list2cmdline(cmd))
+
+        def read() -> None:
+            code = None
+            try:
+                job = subprocess.Popen(
+                    cmd, cwd=str(self.repo_dir), env=core.tool_env(self.repo_dir), stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+                    creationflags=NO_WINDOW | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+                )
+                self._job = job
+                with job:
+                    if self._stopping:
+                        end_process(job)
+                    for raw in job.stdout:
+                        lines.put(raw.rstrip("\r\n"))
+                code = job.returncode
+            except Exception as exc:
+                lines.put(f"[ERROR] {exc}")
+            lines.put(code if code is not None else -1)
+
+        self._job = threading.Thread(target=read, daemon=True)  # something runs, until the process itself is there
+        self._job.start()
+        self._drain.start()
+        self._clock.start()
+
+    def _drain_lines(self) -> None:
+        for _ in range(2000):  # a burst of output never holds the window
+            try:
+                item = self._lines.get_nowait()
+            except queue.Empty:
+                return
+            if isinstance(item, int):
+                self._drain.stop()
+                self._clock.stop()
+                self._job = None
+                self._on_done(item)
+                return
+            if item.strip():
+                self._on_line(item)
+
+    @Slot()
+    def stop(self) -> None:
+        if not self._job or self._stopping:
+            return
+        self._stopping = True
+        self._set("progress", {**self._progress, "stopping": True})
+        if isinstance(self._job, subprocess.Popen):
+            threading.Thread(target=end_process, args=(self._job,), daemon=True).start()
+
+    @Slot()
+    def stopNow(self) -> None:
+        """The window closes over a running build."""
+        self._stopping = True
+        if isinstance(self._job, subprocess.Popen):
+            end_process(self._job)
+
+    def close(self) -> None:
+        self._cover_dir.cleanup()
+
+    @Slot()
+    def checkFiles(self) -> None:
+        importer, files = core.importer_path(), core.collect_import_files(self._inputs)
+        if self._job or self._state != "ready" or not importer or not files:
+            return
+        cmd = core.build_check_command(importer, self.keysFile, files)
+        self._log.clear()
+        self._set("progress", {"label": "Checking the files", "fraction": 0.0, "counted": False})
+        self._set("busy", "check")
+
+        def line(text: str) -> None:
+            hint = core.parse_progress_line(text)
+            counted = bool(hint and hint["kind"] == "progress")
+            self._log.add(text, "check" if counted else "")
+            if counted and hint["total"]:
+                self._set("progress", {**self._progress, "fraction": hint["done"] / hint["total"], "counted": True})
+
+        def done(code: int) -> None:
+            self._started = 0.0
+            self._set("busy", "")
+            if self._stopping:
+                self._set("game", {**self._game, "checked": ""})
+            else:
+                bad = code != 0 or any("DAMAGED" in t for t in self._log.lines)
+                self._set("game", {**self._game, "checked": "bad" if bad else "good"})
+
+        self._start(cmd, line, done)
+
+    # -- after a build --
+
+    @Slot("QVariant")
+    def exportTo(self, url) -> None:
+        targets = local_paths([url])
+        pack, game = self._result.get("pack", ""), self._result.get("game", "")
+        if not targets or not pack or self._busy:
+            return
+        self._set("busy", "export")
+
+        def then(got) -> None:
+            self._set("busy", "")
+            if isinstance(got, Exception):
+                self._log.add(f"[ERROR] Export failed: {got}")
+                self.toast.emit("The export did not finish. The log says why")
+            else:
+                self._set("result", {**self._result, "exported": str(got)})
+
+        self._work(lambda: core.export_for_phone(game, pack, targets[0]), then)
+
+    @Slot()
+    def openOutput(self) -> None:
+        folder = self._result.get("exported") or (str(Path(self._result["pack"]).parent) if self._result.get("pack") else "")
+        if folder and Path(folder).is_dir():
+            QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
+
+    # -- profiles, tools, phones --
+
+    def _load_profiles(self) -> None:
+        self._work(
+            lambda: (core.list_games(self.repo_dir), core.profile_sha(self.repo_dir)),
+            lambda got: isinstance(got, tuple) and self._set("profiles", {**self._profiles, "games": got[0], "sha": got[1]}),
+        )
+
+    @Slot()
+    def updateProfiles(self) -> None:
+        if self._profiles["state"] == "updating" or self._job:
+            return
+        self._set("profiles", {**self._profiles, "state": "updating", "message": ""})
+        notes: list[str] = []
+
+        def then(got) -> None:
+            if isinstance(got, Exception):
+                self._log.add(f"[ERROR] Profile update failed: {got}")
+                state, message = "failed", "The update did not finish. The profiles are unchanged. Check the internet connection, then try again."
+            elif got[0]:
+                state, message = "done", ""
+                self.toast.emit("The profiles are up to date")
+            else:
+                state, message = "release", "The new profiles need a newer builder. Install the latest release."
+            for note in notes:
+                self._log.add(note)
+            self._set("profiles", {**self._profiles, "state": state, "message": message})
+            self._load_profiles()
+            if self._state == "ready":
+                self._refresh_support()
+
+        self._work(lambda: core.sync_upstream_profiles(self.repo_dir, notes.append), then)
+
+    @Slot()
+    def checkTools(self) -> None:
+        if self._tools["state"] == "checking":
+            return
+        self._set("tools", {**self._tools, "state": "checking"})
+
+        def work() -> list[dict]:
+            env = core.tool_env(self.repo_dir)
+            importer = core.importer_path()
+            adb = shutil.which("adb", path=env.get("PATH"))
+            rows = [
+                {"name": "Game importer", "ok": bool(importer), "detail": str(importer or "missing")},
+                {"name": "Phone connection (adb)", "ok": bool(adb), "detail": adb or "not found, only needed to copy to the phone"},
+            ]
+            script = self.repo_dir / "scripts" / "bananative_env.py"
+            if not script.is_file():
+                return [*rows, {"name": "Packer", "ok": False, "detail": "scripts/bananative_env.py is missing"}]
+            check = run_quiet([sys.executable, str(script)], cwd=str(self.repo_dir), env=env)
+            return rows + core.parse_tool_check(check.stdout + check.stderr)
+
+        def then(got) -> None:
+            if isinstance(got, Exception):
+                got = [{"name": "Tool check", "ok": False, "detail": str(got)}]
+            self._set("tools", {"state": "done", "rows": got})
+
+        self._work(work, then)
+
+    @Slot()
+    def findDevices(self) -> None:
+        if self._devices["state"] == "looking":
+            return
+        self._set("devices", {**self._devices, "state": "looking"})
+
+        def work() -> list[dict]:
+            env = core.tool_env(self.repo_dir)
+            adb = shutil.which("adb", path=env.get("PATH"))
+            return core.parse_adb_devices(run_quiet([adb, "devices", "-l"], env=env, timeout=20).stdout) if adb else []
+
+        def then(got) -> None:
+            found = [] if isinstance(got, Exception) else got
+            if self._options["serial"] and self._options["serial"] not in [d["serial"] for d in found]:
+                self.setOption("serial", "")
+            self._set("devices", {"state": "done", "list": found})
+
+        self._work(work, then)
+
+
+def end_process(job: subprocess.Popen) -> None:
+    """Ends the tool and everything it started. On Windows at once: a Ctrl+Break never reaches a tool started without a console."""
+    try:
+        if WINDOWS:
+            run_quiet(["taskkill", "/F", "/T", "/PID", str(job.pid)])
+        else:
+            job.terminate()
+            job.wait(timeout=3)
+    except Exception:
+        try:
+            job.kill()
+        except Exception:
+            pass
+
+
+# ---- Windows ----
+
+
+def system_animations() -> bool:
+    """Windows' "Show animations" setting."""
+    if not WINDOWS:
+        return True
+    on = ctypes.c_int(1)
+    ctypes.windll.user32.SystemParametersInfoW(0x1042, 0, ctypes.byref(on), 0)  # SPI_GETCLIENTAREAANIMATION
+    return bool(on.value)
+
+
+def colour_title_bar(window: QQuickWindow, background: QColor, text: QColor) -> None:
+    """The title bar in the window's own colours (Windows 11; older ones keep theirs)."""
+    if not WINDOWS or QGuiApplication.platformName() != "windows":
+        return
+    for attribute, c in ((35, background), (36, text)):  # DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR
+        value = ctypes.c_int(c.red() | c.green() << 8 | c.blue() << 16)
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(ctypes.c_void_p(int(window.winId())), attribute, ctypes.byref(value), 4)
+
+
+def make_app(argv: list[str]) -> QGuiApplication:
+    os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Basic")
+    if WINDOWS:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Peanuts.NativeBuilder")
+    app = QGuiApplication(argv)
+    app.setApplicationDisplayName(core.APP_TITLE)
+    for family in ("Segoe UI Variable Display", "Segoe UI Variable Text"):
+        QFont.insertSubstitution(family, "Segoe UI")  # Windows 10
+    QFont.insertSubstitution("Cascadia Mono", "Consolas")
+    icon = QIcon()
+    for side in (16, 20, 24, 32, 40, 48, 64, 256):
+        art = "icon-small.svg" if side <= 24 else "icon.svg"  # the badge is not readable below 32
+        icon.addPixmap(QPixmap.fromImage(draw_svg((QML / "art" / art).read_bytes(), QSize(side, side))))
+    app.setWindowIcon(icon)
+    return app
+
+
+def make_window(backend: Backend) -> QQmlApplicationEngine:
+    QQuickWindow.setTextRenderType(QQuickWindow.TextRenderType.NativeTextRendering)
+    qmlRegisterType(Peanut, "PeanutsBuilder", 1, 0, "Peanut")
+    qmlRegisterType(Ring, "PeanutsBuilder", 1, 0, "Ring")
+    engine = QQmlApplicationEngine()
+    engine.addImageProvider("icon", Icons())
+    engine.addImageProvider("art", Art())
+    engine.addImageProvider("cover", backend.covers)
+    engine.rootContext().setContextProperty("backend", backend)
+    engine.load(QUrl.fromLocalFile(str(QML / "Main.qml")))
+    return engine
+
+
+def run() -> int:
+    app = make_app(sys.argv)
+    backend = Backend()
+    engine = make_window(backend)
+    if not engine.rootObjects():
+        return 1
+    window = engine.rootObjects()[0]
+
+    def title_bar() -> None:
+        colour_title_bar(window, window.property("color"), QColor("#FFF1D2" if backend.dark else "#3B2A1A"))
+
+    title_bar()
+    window.colorChanged.connect(title_bar)
+    backend.finished.connect(lambda: window.alert(0))  # the taskbar button lights up when the window is not in front
+    code = app.exec()
+    del window, engine  # before the backend their bindings read
+    backend.close()
+    return code

@@ -1,23 +1,19 @@
 #!/usr/bin/env python3
-"""macOS-styled Windows desktop builder for Peanuts Native."""
+"""Peanuts Native Builder for Windows: what the window drives (builder_app.py and qml/ draw it)."""
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import os
-import queue
 import re
 import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
-import threading
 import urllib.request
 from pathlib import Path
-from tkinter import filedialog, messagebox
-
-import customtkinter as ctk
 
 APP_TITLE = "Peanuts Native Builder"
 UPSTREAM_REPO = "igawa6/peanuts-native"
@@ -35,29 +31,13 @@ RE_BUILD = re.compile(r"^progress\s+(\d+)\s+(\d+)\s*(.*)")
 RE_MOD = re.compile(r"^\s+(\S+):\s+(rewriting|done|unchanged|kept)")
 RE_PACK_OUT = re.compile(r"^pack:\s+(.+?)\s*$")
 RE_GAME_OUT = re.compile(r"^game:\s+(.+?)(?:\s+\(dry run:.*\))?\s*$")
-
-# macOS Sonoma / Sequoia inspired palette: (Light, Dark)
-COLORS = {
-    "window_bg": ("#F5F5F7", "#1C1C1E"),
-    "card_bg": ("#FFFFFF", "#2C2C2E"),
-    "card_border": ("#E5E5EA", "#3A3A3C"),
-    "input_bg": ("#F2F2F7", "#3A3A3C"),
-    "text_primary": ("#1D1D1F", "#F5F5F7"),
-    "text_secondary": ("#6E6E73", "#AEAEB2"),
-    "accent": ("#007AFF", "#0A84FF"),
-    "accent_hover": ("#0062CC", "#409CFF"),
-    "danger": ("#FF3B30", "#FF453A"),
-    "danger_hover": ("#D70015", "#FF6961"),
-    "success": ("#34C759", "#30D158"),
-    "console_bg": ("#F2F2F7", "#141416"),
-    "btn_bg": ("#FFFFFF", "#3A3A3C"),
-    "btn_hover": ("#E5E5EA", "#48484A"),
-    "btn_border": ("#D1D1D6", "#545458"),
-    "seg_bg": ("#E5E5EA", "#2C2C2E"),
-    "seg_sel": ("#FFFFFF", "#48484A"),
-    "seg_sel_hover": ("#FFFFFF", "#545458"),
-    "switch_off": ("#D1D1D6", "#3A3A3C"),
-}
+RE_IMPORT = re.compile(r"^\s+\[\s*[\d.]+s\] .+?\s(\d+) / (\d+) MiB\s*$")
+RE_PROBE_FILE = re.compile(r"^(.+)  \(\d+ titles?, [0-9.]+s\)$")
+RE_PROBE_TITLE = re.compile(
+    r'^\s+title ([0-9A-Fa-f]{16})\s+app ([0-9A-Fa-f]{16})\s+kind (\S+)\s+version (\d+)\s+name "(.*)"\s+publisher "(.*)"\s*$'
+)
+RE_PROBE_SIZE = re.compile(r"^\s+size ([0-9A-Fa-f]{16})\s+(\d+)\s+unpack (\d+)")
+RE_TOOL = re.compile(r"^(ok |\[RED\] )(.+?)(?:: (.*))?$")
 
 
 def app_root() -> Path:
@@ -181,25 +161,34 @@ def build_check_command(importer: Path, keys: str, files: list[str]) -> list[str
 
 
 def parse_progress_line(line: str) -> dict | None:
+    m = RE_IMPORT.match(line)
+    if m:
+        return {"kind": "progress", "step": "import", "done": int(m[1]), "total": int(m[2])}
     m = RE_SPLIT.match(line)
     if m:
-        return {"kind": "determinate", "done": int(m[1]), "total": int(m[2]), "label": "Splitting shaders"}
+        return {"kind": "progress", "step": "find", "done": int(m[1]), "total": int(m[2])}
     m = RE_BUILD.match(line)
     if m:
-        stage = m[3].strip()
-        label = "Building shaders" + (f" ({stage})" if stage else "")
-        return {"kind": "determinate", "done": int(m[1]), "total": int(m[2]), "label": label}
-    m = RE_MOD.match(line)
-    if m:
-        return {"kind": "stage", "label": f"Rewriting code: {m[1]} ({m[2]})"}
+        # the packer counts its code step in thousandths; every other count is the shader library's
+        step = "code" if m[3].strip() == "code" else "make"
+        return {"kind": "progress", "step": step, "done": int(m[1]), "total": int(m[2])}
+    if RE_MOD.match(line):
+        return {"kind": "step", "step": "code"}
     if line.startswith("shaders: splitting"):
-        return {"kind": "stage", "label": "Splitting shaders from game files"}
+        return {"kind": "step", "step": "find"}
     if line.startswith("shaders: building"):
-        return {"kind": "stage", "label": "Building Vulkan shader library"}
-    if "nximport_cli" in line and line.startswith("+ "):
-        return {"kind": "stage", "label": "Importing game into .nup"}
-    if "push-pack.py" in line and line.startswith("+ "):
-        return {"kind": "stage", "label": "Pushing game and pack to phone (ADB)"}
+        return {"kind": "step", "step": "make"}
+    if line.startswith("done: "):
+        return {"kind": "step", "step": "finish"}
+    if line.startswith("+ "):
+        if "push-pack.py" in line:
+            return {"kind": "step", "step": "copy"}
+        if "pack_android.py" in line:
+            return {"kind": "step", "step": "code"}
+        if "nximport_cli" in line:
+            return {"kind": "step", "step": "import"}
+    if line.startswith("[RED] "):
+        return {"kind": "problem", "text": line[6:].strip()}
     m = RE_PACK_OUT.match(line)
     if m:
         return {"kind": "pack_out", "path": m[1]}
@@ -207,6 +196,257 @@ def parse_progress_line(line: str) -> dict | None:
     if m:
         return {"kind": "game_out", "path": m[1]}
     return None
+
+
+# The steps of a build in the app's own words (dev.peanuts.ui.BuildSteps), with the share of the whole each one takes.
+# shortcut: fixed shares, measured times per game would be truer once the builder keeps a history
+STEPS = (
+    ("import", "Importing the game", 20),
+    ("code", "Converting the game's code", 10),
+    ("find", "Finding the shaders", 15),
+    ("make", "Making the shaders", 45),
+    ("finish", "Finishing up", 5),
+    ("copy", "Copying to the phone", 15),
+)
+
+
+def build_steps(needs_import: bool, no_shaders: bool, push: bool) -> list[str]:
+    """The steps this build runs, in order."""
+    skip = set()
+    if not needs_import:
+        skip.add("import")
+    if no_shaders:
+        skip |= {"find", "make"}
+    if not push:
+        skip.add("copy")
+    return [key for key, _label, _share in STEPS if key not in skip]
+
+
+def overall_fraction(steps: list[str], current: str, fraction: float) -> float:
+    """How far the whole build is, from the step it is in and how far that one is (0 to 1)."""
+    if current not in steps:
+        return 0.0
+    shares = {key: share for key, _label, share in STEPS}
+    before = sum(shares[k] for k in steps[: steps.index(current)])
+    return (before + shares[current] * min(1.0, max(0.0, fraction))) / sum(shares[k] for k in steps)
+
+
+# What stopped a build, in words a player reads first: (the [RED] line, what happened, what to do). The line itself stays in the log.
+PROBLEMS = (
+    (r"no keys file", "prod.keys is missing", "Choose your own prod.keys, then build again."),
+    (r"no base game", "The base game is missing", "Add the base game's file together with its update and DLC."),
+    (r"several games", "These files belong to several games", "Add the files of one game at a time."),
+    (
+        r"no profile for",
+        "This game has no profile yet",
+        "Update the game profiles. If it is still missing, the game is not supported yet.",
+    ),
+    (
+        r"has no build for update .*\(the profile supports: (?P<have>.+?)\); pass",
+        "This update is not supported yet",
+        "Supported: {have}. Add that update, or turn on Any update version under Advanced.",
+    ),
+    (
+        r"computer cannot run|build it on the phone|Oodle",
+        "This game has to be built on the device",
+        "A step of it only works in the Peanuts app. Copy the game files to the device and use Build there.",
+    ),
+    (
+        r"may be too small|No space left|not enough space",
+        "There is not enough space",
+        "Free some space on the drive, or choose another folder to save to.",
+    ),
+    (
+        r"probe failed|found no title",
+        "The game files could not be read",
+        "Check that the files are complete and that prod.keys fits them.",
+    ),
+    (
+        r"nup failed|verify failed|damaged",
+        "The import did not finish",
+        "A game file may be damaged or incomplete. Your files are unchanged, the log names the file.",
+    ),
+    (
+        r"push-pack\.py failed",
+        "The pack was not copied to the phone",
+        "The pack itself is finished. Check the cable and that USB debugging is allowed, then build again.",
+    ),
+    (r"^stopped$", "The build was stopped", "Finished parts are kept. The next build goes on from there."),
+    (
+        r"No such file or directory: .*[\\/]upstream[\\/]",
+        "A part of the builder is missing",
+        "Extract the full archive again, or install the latest release. Your game files are unchanged.",
+    ),
+)
+
+
+def explain_problem(lines: list[str]) -> tuple[str, str]:
+    """(what happened, what to do) for a build that stopped, from the [RED] lines it printed."""
+    for text in reversed(lines):
+        for pattern, title, advice in PROBLEMS:
+            m = re.search(pattern, text, re.IGNORECASE)
+            if m:
+                return title, advice.format(**m.groupdict())
+    return "The build did not finish", "Your game files are unchanged. The log says where it stopped."
+
+
+def parse_probe(text: str) -> list[dict]:
+    """The titles in nximport_cli's probe output: file, title, app, kind (base, update, dlc), version, name, publisher, size, unpack."""
+    titles: list[dict] = []
+    path = ""
+    for line in text.splitlines():
+        m = RE_PROBE_FILE.match(line)
+        if m:
+            path = m[1]
+            continue
+        m = RE_PROBE_TITLE.match(line)
+        if m:
+            titles.append(
+                {
+                    "file": path,
+                    "title": m[1].upper(),
+                    "app": m[2].upper(),
+                    "kind": m[3],
+                    "version": int(m[4]),
+                    "name": m[5],
+                    "publisher": m[6],
+                    "size": 0,
+                    "unpack": 0,
+                }
+            )
+            continue
+        m = RE_PROBE_SIZE.match(line)
+        if m:
+            for t in titles:
+                if t["file"] == path and t["title"] == m[1].upper():
+                    t["size"], t["unpack"] = int(m[2]), int(m[3])
+    return titles
+
+
+def profile_builds(repo_dir: Path, app: str) -> dict[int, str]:
+    """The game versions a profile supports: {update number: the version players see}; empty without a profile."""
+    tsv = repo_dir / "dm" / "games" / app / "game.tsv"
+    if not tsv.is_file():
+        return {}
+    builds: dict[int, str] = {}
+    for line in tsv.read_text(encoding="utf-8", errors="replace").splitlines():
+        f = line.split("\t")
+        if len(f) >= 3 and f[0] == "build" and f[1][:1] == "v" and f[1][1:].isdigit():
+            builds[int(f[1][1:])] = f[2] if f[2] != "?" else f[1]
+    return builds
+
+
+def phone_only_reason(repo_dir: Path, app: str) -> str:
+    """Why the bundled build script refuses this game on this computer ("" = it builds here), in its own words."""
+    script = repo_dir / "peanuts" / "scripts" / "peanuts_build.py"
+    try:
+        spec = importlib.util.spec_from_file_location("peanuts_build_rules", script)
+        rules = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(rules)
+        rules.check_device_steps(app)
+        oodle = rules.PC_DECODE.get(app) and sys.platform == "win32"
+    except SystemExit as stop:
+        return str(stop)
+    except Exception:
+        return ""  # a newer script with other rules: the build itself still says no
+    return "Its shaders are packed in a way only the device can read." if oodle else ""
+
+
+def support(repo_dir: Path, app: str, version: int | None) -> dict:
+    """Whether this version of a game can be built here: ready, version, profile or phone (version None: not known)."""
+    builds = profile_builds(repo_dir, app)
+    supported = ", ".join(builds.values())
+    if not builds:
+        return {"support": "profile", "supported": ""}
+    if phone_only_reason(repo_dir, app):
+        return {"support": "phone", "supported": supported}
+    if version is not None and version not in builds:
+        return {"support": "version", "supported": supported}
+    return {"support": "ready", "supported": supported}
+
+
+def describe_game(repo_dir: Path, titles: list[dict]) -> dict:
+    """What the window says about the chosen files: the game, its versions, and whether it can be built here."""
+    bases: dict[str, dict] = {}
+    for t in titles:
+        if t["kind"] == "base":
+            bases.setdefault(t["app"], t)
+    if not bases:
+        return {"problem": "base"}
+    if len(bases) > 1:
+        return {"problem": "several"}
+    app, base = next(iter(bases.items()))
+    updates = {t["version"]: t for t in titles if t["kind"] == "update" and t["app"] == app}
+    newest = max(updates, default=0)
+    builds = profile_builds(repo_dir, app)
+    own = [t for t in titles if t["app"] == app and (t["kind"] != "update" or t["version"] == newest)]
+    return {
+        "problem": "",
+        "app": app,
+        "name": base["name"] or updates.get(newest, base)["name"] or app,
+        "publisher": base["publisher"],
+        "baseFile": base["file"],
+        "version": builds.get(newest, f"v{newest}" if newest else ""),
+        "updates": [{"version": v, "label": builds.get(v, f"v{v}")} for v in sorted(updates, reverse=True)],
+        "dlc": len({t["title"] for t in titles if t["kind"] not in ("base", "update") and t["app"] == app}),
+        "size": sum(t["size"] for t in own),
+        "unpack": sum(t["unpack"] for t in own),
+        **support(repo_dir, app, newest),
+    }
+
+
+def list_games(repo_dir: Path) -> list[dict]:
+    """Every game with a profile: title ID, name and the versions it supports, by name."""
+    names: dict[str, str] = {}
+    try:
+        catalog = json.loads((repo_dir / "peanuts" / "games.json").read_text(encoding="utf-8"))
+        names = {g["title_id"]: g["name"] for g in catalog["games"]}
+    except (OSError, ValueError, KeyError, TypeError):
+        pass  # a profile's own name is used then
+    games = []
+    for tsv in (repo_dir / "dm" / "games").glob("*/game.tsv"):
+        app = tsv.parent.name
+        name = names.get(app, "")
+        if not name:
+            m = re.search(r"^name\t(.+)$", tsv.read_text(encoding="utf-8", errors="replace"), re.MULTILINE)
+            name = m[1].strip() if m else app
+        games.append({"app": app, "name": name, "versions": ", ".join(profile_builds(repo_dir, app).values())})
+    return sorted(games, key=lambda g: g["name"].casefold())
+
+
+def profile_sha(repo_dir: Path) -> str:
+    try:
+        return str(json.loads((repo_dir / ".builder_upstream.json").read_text(encoding="utf-8-sig")).get("sha", ""))
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
+def parse_tool_check(text: str) -> list[dict]:
+    """The rows of scripts/bananative_env.py's check: name, ok, detail."""
+    rows = []
+    for line in text.splitlines():
+        m = RE_TOOL.match(line)
+        if m and not m[2].startswith("Tk"):  # Tk drew an older packer window, nothing here uses it
+            rows.append({"name": m[2].strip(), "ok": m[1] == "ok ", "detail": (m[3] or "").strip()})
+    return rows
+
+
+def parse_adb_devices(text: str) -> list[dict]:
+    """The devices `adb devices -l` lists: serial, name, ready (False: USB debugging is not allowed yet, or it is offline)."""
+    found = []
+    for line in text.splitlines():
+        f = line.split()
+        if len(f) >= 2 and not line.startswith(("List of", "*")):
+            model = next((w[6:].replace("_", " ") for w in f if w.startswith("model:")), f[0])
+            found.append({"serial": f[0], "name": model, "ready": f[1] == "device"})
+    return found
+
+
+def drop_unfinished_import(nup: Path) -> None:
+    """A build stopped in its import leaves the .nup it was writing: <nup>.tmp, and a solid .nsz's unpacked copy beside it."""
+    tmp = nup.with_name(nup.name + ".tmp")
+    tmp.unlink(missing_ok=True)
+    shutil.rmtree(tmp.with_name(f".{tmp.name}.unpack"), ignore_errors=True)
 
 
 def sha256_file(path: Path) -> str:
@@ -462,670 +702,20 @@ def sync_upstream_profiles(repo_dir: Path, log_fn) -> tuple[bool, str]:
         return True, f"Updated to {short_sha or 'latest'} ({count} game profiles available)."
 
 
-class PeanutsBuilderApp(ctk.CTk):
-    def __init__(self) -> None:
-        super().__init__()
-        self.prefs = load_saved_prefs()
-        saved_theme = self.prefs.get("theme", "System")
-        if saved_theme not in ("System", "Light", "Dark"):
-            saved_theme = "System"
-        ctk.set_appearance_mode(saved_theme)
-        ctk.set_default_color_theme("blue")
-
-        self.repo_dir = upstream_root()
-        self.proc: subprocess.Popen | None = None
-        self.log_q: queue.Queue[str] = queue.Queue()
-        self.selected_inputs: list[str] = []
-        self.last_pack_out: str = ""
-        self.last_game_out: str = ""
-
-        self.title(APP_TITLE)
-        self.geometry("920x780")
-        self.minsize(820, 680)
-        self.configure(fg_color=COLORS["window_bg"])
-
-        self.font_title = ctk.CTkFont(family="Segoe UI Variable Display", size=22, weight="bold")
-        self.font_sub = ctk.CTkFont(family="Segoe UI Variable Text", size=12)
-        self.font_section = ctk.CTkFont(family="Segoe UI Variable Text", size=13, weight="bold")
-        self.font_body = ctk.CTkFont(family="Segoe UI Variable Text", size=12)
-        self.font_mono = ctk.CTkFont(family="Cascadia Mono", size=11)
-
-        self._build_ui(saved_theme)
-        self._refresh_profile_badge()
-        self.after(80, self._drain_logs)
-
-    def _card(self, parent) -> ctk.CTkFrame:
-        return ctk.CTkFrame(
-            parent,
-            fg_color=COLORS["card_bg"],
-            border_color=COLORS["card_border"],
-            border_width=1,
-            corner_radius=14,
-        )
-
-    def _sec_btn(self, parent, text: str, width: int, command, height: int = 34, state: str = "normal") -> ctk.CTkButton:
-        return ctk.CTkButton(
-            parent,
-            text=text,
-            width=width,
-            height=height,
-            corner_radius=8,
-            fg_color=COLORS["btn_bg"],
-            hover_color=COLORS["btn_hover"],
-            border_color=COLORS["btn_border"],
-            border_width=1,
-            text_color=COLORS["text_primary"],
-            text_color_disabled=COLORS["text_secondary"],
-            font=self.font_body,
-            state=state,
-            command=command,
-        )
-
-    def _entry(self, parent, placeholder: str, width: int = 0) -> ctk.CTkEntry:
-        kw = dict(
-            placeholder_text=placeholder,
-            placeholder_text_color=COLORS["text_secondary"],
-            text_color=COLORS["text_primary"],
-            height=34,
-            corner_radius=8,
-            fg_color=COLORS["input_bg"],
-            border_color=COLORS["card_border"],
-            border_width=1,
-            font=self.font_body,
-        )
-        if width > 0:
-            kw["width"] = width
-        return ctk.CTkEntry(parent, **kw)
-
-    def _switch(self, parent, text: str, var: ctk.BooleanVar) -> ctk.CTkSwitch:
-        return ctk.CTkSwitch(
-            parent,
-            text=text,
-            variable=var,
-            font=self.font_body,
-            text_color=COLORS["text_primary"],
-            fg_color=COLORS["switch_off"],
-            progress_color=COLORS["success"],
-            button_color=("#FFFFFF", "#FFFFFF"),
-            button_hover_color=("#F2F2F7", "#E5E5EA"),
-        )
-
-    def _build_ui(self, saved_theme: str) -> None:
-        # Header bar
-        header = ctk.CTkFrame(self, fg_color="transparent")
-        header.pack(fill="x", padx=24, pady=(18, 8))
-
-        title_col = ctk.CTkFrame(header, fg_color="transparent")
-        title_col.pack(side="left", fill="x", expand=True)
-        ctk.CTkLabel(
-            title_col,
-            text=APP_TITLE,
-            font=self.font_title,
-            text_color=COLORS["text_primary"],
-            anchor="w",
-        ).pack(anchor="w")
-        self.subtitle_lbl = ctk.CTkLabel(
-            title_col,
-            text="Pack Switch dumps for Android — ready to copy to your phone",
-            font=self.font_sub,
-            text_color=COLORS["text_secondary"],
-            anchor="w",
-        )
-        self.subtitle_lbl.pack(anchor="w", pady=(2, 0))
-
-        controls_col = ctk.CTkFrame(header, fg_color="transparent")
-        controls_col.pack(side="right", anchor="ne")
-
-        self.tools_btn = self._sec_btn(controls_col, "Check Tools", 104, self._check_tools, height=30)
-        self.tools_btn.pack(side="left", padx=(0, 8))
-
-        self.update_btn = self._sec_btn(controls_col, "Update Profiles", 122, self._start_profile_update, height=30)
-        self.update_btn.pack(side="left", padx=(0, 10))
-
-        self.theme_seg = ctk.CTkSegmentedButton(
-            controls_col,
-            values=["System", "Light", "Dark"],
-            command=self._set_theme,
-            height=30,
-            corner_radius=8,
-            font=self.font_body,
-            fg_color=COLORS["seg_bg"],
-            selected_color=COLORS["seg_sel"],
-            selected_hover_color=COLORS["seg_sel_hover"],
-            unselected_color=COLORS["seg_bg"],
-            unselected_hover_color=COLORS["btn_hover"],
-            text_color=COLORS["text_primary"],
-        )
-        self.theme_seg.set(saved_theme)
-        self.theme_seg.pack(side="left")
-
-        # Main inputs card
-        in_card = self._card(self)
-        in_card.pack(fill="x", padx=24, pady=6)
-
-        ctk.CTkLabel(
-            in_card,
-            text="Game Files & Keys",
-            font=self.font_section,
-            text_color=COLORS["text_primary"],
-        ).pack(anchor="w", padx=18, pady=(12, 8))
-
-        # Game files row
-        row1 = ctk.CTkFrame(in_card, fg_color="transparent")
-        row1.pack(fill="x", padx=18, pady=(0, 8))
-        self.input_entry = self._entry(row1, "Select .nsp, .xci, .nsz, .xcz, .nup, or a dump folder...")
-        self.input_entry.pack(side="left", fill="x", expand=True, padx=(0, 8))
-        self.input_entry.bind("<KeyRelease>", lambda _e: self._reset_outputs())
-        self._sec_btn(row1, "Files...", 82, self._pick_files).pack(side="left", padx=(0, 6))
-        self._sec_btn(row1, "Folder...", 82, self._pick_folder).pack(side="left")
-
-        # prod.keys row
-        row2 = ctk.CTkFrame(in_card, fg_color="transparent")
-        row2.pack(fill="x", padx=18, pady=(0, 8))
-        self.keys_entry = self._entry(row2, "prod.keys (optional if already in ~/.switch/prod.keys)")
-        self.keys_entry.pack(side="left", fill="x", expand=True, padx=(0, 8))
-        init_keys = self.prefs.get("keys") or default_keys_path()
-        if init_keys and Path(init_keys).is_file():
-            self.keys_entry.insert(0, init_keys)
-        self._sec_btn(row2, "prod.keys...", 170, self._pick_keys).pack(side="left")
-
-        # Output folder row
-        row3 = ctk.CTkFrame(in_card, fg_color="transparent")
-        row3.pack(fill="x", padx=18, pady=(0, 12))
-        self.out_entry = self._entry(row3, "Output folder (optional — defaults beside the game file)")
-        self.out_entry.pack(side="left", fill="x", expand=True, padx=(0, 8))
-        if self.prefs.get("output"):
-            self.out_entry.insert(0, self.prefs["output"])
-        self._sec_btn(row3, "Output...", 170, self._pick_output).pack(side="left")
-
-        # Options & Actions card
-        opt_card = self._card(self)
-        opt_card.pack(fill="x", padx=24, pady=6)
-
-        # Row A: Switches
-        sw_row = ctk.CTkFrame(opt_card, fg_color="transparent")
-        sw_row.pack(fill="x", padx=18, pady=(12, 8))
-
-        self.any_ver_var = ctk.BooleanVar(value=False)
-        self.force_nup_var = ctk.BooleanVar(value=False)
-        self.no_shaders_var = ctk.BooleanVar(value=False)
-        self.dry_run_var = ctk.BooleanVar(value=False)
-        self.push_adb_var = ctk.BooleanVar(value=False)
-
-        self._switch(sw_row, "Any update version", self.any_ver_var).pack(side="left", padx=(0, 14))
-        self._switch(sw_row, "Rebuild .nup", self.force_nup_var).pack(side="left", padx=(0, 14))
-        self._switch(sw_row, "Skip shaders", self.no_shaders_var).pack(side="left", padx=(0, 14))
-        self._switch(sw_row, "Dry run", self.dry_run_var).pack(side="left", padx=(0, 14))
-        self._switch(sw_row, "Push via ADB", self.push_adb_var).pack(side="left")
-
-        # Row B: Extra fields + Action buttons
-        act_row = ctk.CTkFrame(opt_card, fg_color="transparent")
-        act_row.pack(fill="x", padx=18, pady=(0, 12))
-
-        self.update_entry = self._entry(act_row, "Update ver (auto)", width=130)
-        self.update_entry.pack(side="left", padx=(0, 8))
-
-        job_choices = ["Jobs: Auto (8)", "Jobs: 2", "Jobs: 4", "Jobs: 6", "Jobs: 8", "Jobs: 12", "Jobs: 16"]
-        self.jobs_menu = ctk.CTkOptionMenu(
-            act_row,
-            values=job_choices,
-            width=132,
-            height=34,
-            corner_radius=8,
-            fg_color=COLORS["btn_bg"],
-            button_color=COLORS["btn_hover"],
-            button_hover_color=COLORS["btn_border"],
-            dropdown_fg_color=COLORS["card_bg"],
-            dropdown_hover_color=COLORS["btn_hover"],
-            dropdown_text_color=COLORS["text_primary"],
-            text_color=COLORS["text_primary"],
-            font=self.font_body,
-            command=lambda _v: self._save_current_prefs(),
-        )
-        saved_jobs = str(self.prefs.get("jobs", "")).strip()
-        init_job = f"Jobs: {saved_jobs}" if f"Jobs: {saved_jobs}" in job_choices else job_choices[0]
-        self.jobs_menu.set(init_job)
-        self.jobs_menu.pack(side="left", padx=(0, 8))
-
-        self.serial_entry = self._entry(act_row, "ADB serial (auto)", width=130)
-        self.serial_entry.pack(side="left", padx=(0, 8))
-
-        self.stop_btn = ctk.CTkButton(
-            act_row,
-            text="Stop",
-            width=72,
-            height=34,
-            corner_radius=9,
-            fg_color=COLORS["input_bg"],
-            hover_color=COLORS["danger_hover"],
-            border_color=COLORS["card_border"],
-            border_width=1,
-            text_color=COLORS["text_secondary"],
-            text_color_disabled=COLORS["text_secondary"],
-            font=self.font_body,
-            state="disabled",
-            command=self._stop_build,
-        )
-        self.stop_btn.pack(side="right", padx=(6, 0))
-
-        self.build_btn = ctk.CTkButton(
-            act_row,
-            text="Build Pack",
-            width=118,
-            height=34,
-            corner_radius=9,
-            fg_color=COLORS["accent"],
-            hover_color=COLORS["accent_hover"],
-            text_color="#FFFFFF",
-            font=self.font_section,
-            command=self._start_build,
-        )
-        self.build_btn.pack(side="right", padx=(6, 0))
-
-        self.precheck_btn = self._sec_btn(act_row, "Pre-check", 96, self._start_precheck)
-        self.precheck_btn.pack(side="right")
-
-        # Console & Export card
-        log_card = self._card(self)
-        log_card.pack(fill="both", expand=True, padx=24, pady=(6, 18))
-
-        log_hdr = ctk.CTkFrame(log_card, fg_color="transparent")
-        log_hdr.pack(fill="x", padx=18, pady=(12, 6))
-        ctk.CTkLabel(
-            log_hdr,
-            text="Build Output",
-            font=self.font_section,
-            text_color=COLORS["text_primary"],
-        ).pack(side="left")
-
-        self.open_out_btn = self._sec_btn(log_hdr, "Open Output", 104, self._open_output, height=28, state="disabled")
-        self.open_out_btn.pack(side="right", padx=(8, 0))
-
-        self.export_btn = self._sec_btn(log_hdr, "Export for Phone...", 136, self._export_for_phone, height=28, state="disabled")
-        self.export_btn.pack(side="right", padx=(8, 0))
-
-        self.status_lbl = ctk.CTkLabel(
-            log_hdr,
-            text="Ready",
-            font=self.font_sub,
-            text_color=COLORS["text_secondary"],
-        )
-        self.status_lbl.pack(side="right", padx=(0, 8))
-
-        self.progress = ctk.CTkProgressBar(
-            log_card,
-            height=6,
-            corner_radius=3,
-            fg_color=COLORS["input_bg"],
-            progress_color=COLORS["accent"],
-        )
-        self.progress.pack(fill="x", padx=18, pady=(0, 8))
-        self.progress.set(0)
-
-        self.console = ctk.CTkTextbox(
-            log_card,
-            fg_color=COLORS["console_bg"],
-            text_color=COLORS["text_primary"],
-            font=self.font_mono,
-            corner_radius=10,
-            wrap="word",
-        )
-        self.console.pack(fill="both", expand=True, padx=18, pady=(0, 14))
-        self.console.configure(state="disabled")
-
-    def _selected_jobs(self) -> str:
-        val = self.jobs_menu.get()
-        if val.startswith("Jobs: ") and val[6:].isdigit():
-            return val[6:]
-        return ""
-
-    def _save_current_prefs(self) -> None:
-        self.prefs["theme"] = self.theme_seg.get()
-        self.prefs["keys"] = self.keys_entry.get().strip()
-        self.prefs["output"] = self.out_entry.get().strip()
-        self.prefs["jobs"] = self._selected_jobs()
-        save_prefs(self.prefs)
-
-    def _set_theme(self, mode: str) -> None:
-        ctk.set_appearance_mode(mode)
-        self._save_current_prefs()
-
-    def _refresh_profile_badge(self) -> None:
-        games_dir = self.repo_dir / "dm" / "games"
-        count = sum(1 for _ in games_dir.glob("*/game.tsv")) if games_dir.is_dir() else 0
-        sha_info = ""
-        meta = self.repo_dir / ".builder_upstream.json"
-        if meta.is_file():
-            try:
-                sha = json.loads(meta.read_text(encoding="utf-8-sig")).get("sha", "")
-                if sha:
-                    sha_info = f" · upstream {sha}"
-            except Exception:
-                pass
-        self.subtitle_lbl.configure(text=f"{count} game profiles loaded{sha_info}")
-
-    def _reset_outputs(self) -> None:
-        self.last_pack_out = ""
-        self.last_game_out = ""
-        self.export_btn.configure(state="disabled")
-        self.open_out_btn.configure(state="disabled")
-
-    def _log(self, text: str) -> None:
-        self.log_q.put(text)
-
-    def _drain_logs(self) -> None:
-        flushed = []
-        while True:
-            try:
-                flushed.append(self.log_q.get_nowait())
-            except queue.Empty:
-                break
-        if flushed:
-            self.console.configure(state="normal")
-            self.console.insert("end", "\n".join(flushed) + "\n")
-            self.console.see("end")
-            self.console.configure(state="disabled")
-        self.after(80, self._drain_logs)
-
-    def _pick_files(self) -> None:
-        files = filedialog.askopenfilenames(
-            parent=self,
-            title="Select Switch game files",
-            filetypes=[("Switch files", "*.nsp *.xci *.nsz *.xcz *.nup"), ("All files", "*.*")],
-        )
-        if files:
-            self.selected_inputs = [os.path.normpath(f) for f in files]
-            self.input_entry.delete(0, "end")
-            self.input_entry.insert(0, "; ".join(self.selected_inputs))
-            self._reset_outputs()
-
-    def _pick_folder(self) -> None:
-        folder = filedialog.askdirectory(parent=self, title="Select game folder or dump folder")
-        if folder:
-            folder = os.path.normpath(folder)
-            self.selected_inputs = [folder]
-            self.input_entry.delete(0, "end")
-            self.input_entry.insert(0, folder)
-            self._reset_outputs()
-
-    def _pick_keys(self) -> None:
-        path = filedialog.askopenfilename(
-            parent=self,
-            title="Select prod.keys",
-            filetypes=[("Switch keys", "*.keys"), ("All files", "*.*")],
-        )
-        if path:
-            self.keys_entry.delete(0, "end")
-            self.keys_entry.insert(0, os.path.normpath(path))
-            self._save_current_prefs()
-
-    def _pick_output(self) -> None:
-        folder = filedialog.askdirectory(parent=self, title="Select output folder")
-        if folder:
-            self.out_entry.delete(0, "end")
-            self.out_entry.insert(0, os.path.normpath(folder))
-            self._save_current_prefs()
-
-    def _current_inputs(self) -> list[str]:
-        raw = self.input_entry.get().strip()
-        if not raw:
-            return []
-        if self.selected_inputs and "; ".join(self.selected_inputs) == raw:
-            return list(self.selected_inputs)
-        single = raw.strip('"')
-        if Path(single).exists():
-            return [single]
-        return [q for q in (part.strip().strip('"') for part in raw.split(";")) if q]
-
-    def _set_busy(self, busy: bool, status: str) -> None:
-        st = "disabled" if busy else "normal"
-        self.build_btn.configure(state=st)
-        self.precheck_btn.configure(state=st)
-        self.update_btn.configure(state=st)
-        self.tools_btn.configure(state=st)
-        can_stop = bool(busy and self.proc)
-        self.stop_btn.configure(
-            state="normal" if can_stop else "disabled",
-            fg_color=COLORS["danger"] if can_stop else COLORS["input_bg"],
-            border_width=0 if can_stop else 1,
-            text_color="#FFFFFF" if can_stop else COLORS["text_secondary"],
-        )
-        has_pack = bool(self.last_pack_out and Path(self.last_pack_out).is_dir())
-        self.export_btn.configure(state="normal" if (not busy and has_pack) else "disabled")
-        self.open_out_btn.configure(state="normal" if (not busy and has_pack) else "disabled")
-        self.status_lbl.configure(text=status)
-
-    def _check_tools(self) -> None:
-        self._set_busy(True, "Checking tools...")
-
-        def worker() -> None:
-            try:
-                env = tool_env(self.repo_dir)
-                flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-                self._log("=== Tool Check ===")
-                imp = importer_path()
-                self._log(f"{'ok ' if imp else '[RED] '}nximport_cli: {imp or 'missing'}")
-                adb = shutil.which("adb", path=env.get("PATH"))
-                self._log(f"{'ok ' if adb else 'opt'} adb: {adb or 'not found (only needed for Push via ADB)'}")
-                script = self.repo_dir / "scripts" / "bananative_env.py"
-                if script.is_file():
-                    r = subprocess.run(
-                        [sys.executable, str(script)],
-                        cwd=str(self.repo_dir),
-                        env=env,
-                        capture_output=True,
-                        text=True,
-                        encoding="utf-8",
-                        errors="replace",
-                        creationflags=flags,
-                    )
-                    for line in (r.stdout + r.stderr).splitlines():
-                        if line.strip():
-                            self._log(line)
-                    self.after(0, lambda: self._set_busy(False, "Tools OK" if r.returncode == 0 else "Tool issue found"))
-                else:
-                    self._log("[RED] scripts/bananative_env.py not found")
-                    self.after(0, lambda: self._set_busy(False, "Tool check failed"))
-            except Exception as exc:
-                self._log(f"[ERROR] Tool check failed: {exc}")
-                self.after(0, lambda: self._set_busy(False, "Tool check failed"))
-
-        threading.Thread(target=worker, daemon=True).start()
-
-    def _start_profile_update(self) -> None:
-        self._set_busy(True, "Updating profiles...")
-
-        def worker() -> None:
-            try:
-                ok, msg = sync_upstream_profiles(self.repo_dir, self._log)
-                self._log(msg)
-                self.after(0, self._refresh_profile_badge)
-                if not ok:
-                    self.after(0, lambda: messagebox.showwarning(APP_TITLE, f"{msg}\n\nReleases: {RELEASES_URL}"))
-                self.after(0, lambda: self._set_busy(False, "Profiles updated" if ok else "Update needs new release"))
-            except Exception as exc:
-                self._log(f"[ERROR] Profile update failed: {exc}")
-                self.after(0, lambda: self._set_busy(False, "Profile update failed"))
-
-        threading.Thread(target=worker, daemon=True).start()
-
-    def _start_precheck(self) -> None:
-        inputs = self._current_inputs()
-        if not inputs:
-            messagebox.showinfo(APP_TITLE, "Select game files (.nsp/.xci/.nsz/.xcz) or a folder first.")
-            return
-        imp = importer_path()
-        if not imp:
-            messagebox.showerror(APP_TITLE, "Bundled nximport_cli.exe was not found in tools/.")
-            return
-        files = collect_import_files(inputs)
-        if not files:
-            messagebox.showinfo(APP_TITLE, "Pre-check applies to .nsp, .xci, .nsz, or .xcz files.")
-            return
-        keys = self.keys_entry.get().strip() or default_keys_path()
-        if not keys:
-            messagebox.showinfo(APP_TITLE, "Select prod.keys to pre-check encrypted game files.")
-            return
-        cmd = build_check_command(imp, keys, files)
-        self._run_subprocess(cmd, "Pre-checking game files...", is_build=False)
-
-    def _start_build(self) -> None:
-        inputs = self._current_inputs()
-        if not inputs:
-            messagebox.showinfo(APP_TITLE, "Choose a game file (.nsp/.xci/.nsz/.xcz/.nup) or dump folder first.")
-            return
-        self._save_current_prefs()
-        self._reset_outputs()
-        out_dir = self.out_entry.get().strip()
-        if out_dir:
-            try:
-                Path(out_dir).mkdir(parents=True, exist_ok=True)
-            except OSError as exc:
-                messagebox.showerror(APP_TITLE, f"Could not create output folder:\n{exc}")
-                return
-        cmd = build_command(
-            python_exe=sys.executable,
-            repo_dir=self.repo_dir,
-            inputs=inputs,
-            keys_path=self.keys_entry.get(),
-            output_dir=self.out_entry.get(),
-            importer_exe=importer_path(),
-            update=self.update_entry.get(),
-            jobs=self._selected_jobs(),
-            no_shaders=self.no_shaders_var.get(),
-            any_version=self.any_ver_var.get(),
-            force_nup=self.force_nup_var.get(),
-            dry_run=self.dry_run_var.get(),
-            push_adb=self.push_adb_var.get(),
-            serial=self.serial_entry.get(),
-        )
-        self._run_subprocess(cmd, "Building...", is_build=True)
-
-    def _run_subprocess(self, cmd: list[str], initial_status: str, is_build: bool) -> None:
-        self._log("$ " + " ".join(f'"{c}"' if " " in c else c for c in cmd))
-        self.progress.set(0)
-        self._set_busy(True, initial_status)
-
-        def worker() -> None:
-            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-            try:
-                self.proc = subprocess.Popen(
-                    cmd,
-                    cwd=str(self.repo_dir),
-                    env=tool_env(self.repo_dir),
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    creationflags=flags,
-                )
-                self.after(
-                    0,
-                    lambda: self.stop_btn.configure(
-                        state="normal",
-                        fg_color=COLORS["danger"],
-                        border_width=0,
-                        text_color="#FFFFFF",
-                    ),
-                )
-                assert self.proc.stdout is not None
-                for raw_line in self.proc.stdout:
-                    line = raw_line.rstrip("\r\n")
-                    self._log(line)
-                    if is_build:
-                        hint = parse_progress_line(line)
-                        if hint:
-                            self._apply_progress_hint(hint)
-                rc = self.proc.wait()
-                self.proc = None
-                if rc == 0:
-                    self._log("Finished successfully.")
-                    self.after(0, lambda: self.progress.set(1.0))
-                    self.after(0, lambda: self._set_busy(False, "Done"))
-                else:
-                    self._log(f"Exited with code {rc}.")
-                    self.after(0, lambda: self._set_busy(False, f"Failed (code {rc})"))
-            except Exception as exc:
-                self.proc = None
-                self._log(f"[ERROR] {exc}")
-                self.after(0, lambda: self._set_busy(False, "Error"))
-
-        threading.Thread(target=worker, daemon=True).start()
-
-    def _apply_progress_hint(self, hint: dict) -> None:
-        kind = hint["kind"]
-        if kind == "determinate" and hint["total"] > 0:
-            frac = min(1.0, max(0.0, hint["done"] / hint["total"]))
-            lbl = f"{hint['label']} ({hint['done']}/{hint['total']})"
-            self.after(0, lambda f=frac, l=lbl: (self.progress.set(f), self.status_lbl.configure(text=l)))
-        elif kind == "stage":
-            lbl = hint["label"]
-            self.after(0, lambda l=lbl: self.status_lbl.configure(text=l))
-        elif kind == "pack_out":
-            self.last_pack_out = hint["path"]
-        elif kind == "game_out":
-            self.last_game_out = hint["path"]
-
-    def _export_for_phone(self) -> None:
-        if not self.last_pack_out or not Path(self.last_pack_out).is_dir():
-            messagebox.showinfo(APP_TITLE, "Build a pack first before exporting for phone.")
-            return
-        dest = filedialog.askdirectory(parent=self, title="Select destination folder (e.g. USB drive or Peanut Roms)")
-        if not dest:
-            return
-        self._set_busy(True, "Exporting for phone...")
-
-        def worker() -> None:
-            try:
-                out_dir = export_for_phone(self.last_game_out, self.last_pack_out, dest)
-                self._log(f"Exported phone-ready folder: {out_dir}")
-                self.after(0, lambda: messagebox.showinfo(APP_TITLE, f"Exported to:\n{out_dir}"))
-                self.after(0, lambda: self._set_busy(False, "Exported for phone"))
-            except Exception as exc:
-                self._log(f"[ERROR] Export failed: {exc}")
-                self.after(0, lambda msg=str(exc): messagebox.showerror(APP_TITLE, f"Export failed:\n{msg}"))
-                self.after(0, lambda: self._set_busy(False, "Export failed"))
-
-        threading.Thread(target=worker, daemon=True).start()
-
-    def _open_output(self) -> None:
-        if not self.last_pack_out:
-            return
-        target = Path(self.last_pack_out).parent
-        if target.is_dir() and hasattr(os, "startfile"):
-            os.startfile(str(target))
-
-    def _stop_build(self) -> None:
-        proc = self.proc
-        if not proc:
-            return
-        self._log("Stopping...")
-        self.stop_btn.configure(state="disabled")
-
-        def stopper() -> None:
-            try:
-                if os.name == "nt":
-                    subprocess.run(
-                        ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-                        capture_output=True,
-                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                    )
-                else:
-                    proc.terminate()
-                    proc.wait(timeout=3)
-            except Exception:
-                try:
-                    proc.kill()
-                except Exception:
-                    pass
-
-        threading.Thread(target=stopper, daemon=True).start()
-
-
 def main() -> None:
-    app = PeanutsBuilderApp()
-    app.mainloop()
+    try:
+        from builder_app import run
+
+        code = run()
+    except Exception as exc:  # there is no console to say it on
+        if sys.platform != "win32":
+            raise
+        import ctypes
+
+        text = f"The builder could not start. Extract the full archive again, or install the latest release.\n\n{exc}"
+        ctypes.windll.user32.MessageBoxW(None, text, APP_TITLE, 0x10)
+        code = 1
+    sys.exit(code)
 
 
 if __name__ == "__main__":

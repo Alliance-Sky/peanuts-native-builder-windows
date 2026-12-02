@@ -1,0 +1,571 @@
+// Developed by @davdxpx
+import QtQuick
+import QtQuick.Controls.Basic
+
+// One game from its files to a pack: choose it, build it, take it to the device. The game on the left, what goes with it on the right.
+AppPage {
+    id: page
+
+    readonly property string at: backend.state
+    readonly property var game: backend.game
+    readonly property bool empty: at === "empty" || at === "reading"
+    readonly property bool checking: backend.busy === "check"
+    readonly property bool forced: backend.options.anyVersion
+    readonly property bool buildable: game.support === "ready" || game.support === "version" && forced
+
+    signal filesWanted()
+    signal folderWanted()
+    signal keysWanted()
+    signal outputWanted()
+    signal exportWanted()
+
+    onAtChanged: flick.contentY = 0
+
+    Shortcut { sequences: ["Ctrl+B"]; enabled: page.shown && page.at === "ready" && page.buildable && !page.checking; onActivated: backend.build() }
+
+    Split {
+        id: split
+        share: 0.62
+
+        // ---- No game yet ----
+        Card {
+            id: drop
+            width: parent.width
+            visible: page.empty
+            radius: 24
+            pad: 30
+
+            Item {
+                width: parent.width
+                // the whole height of the page: the place to drop a game is as large as it can be
+                height: Math.max(welcome.implicitHeight, (split.wide ? split.rightHeight : 0) - 2 * drop.pad,
+                                 page.height - 80 - 2 * drop.pad - (problem.visible ? problem.height + 12 : 0))
+
+                Column {
+                    id: welcome
+                    width: parent.width
+                    anchors.centerIn: parent
+                    spacing: 8
+
+                    Nut {
+                        width: 128
+                        height: 128
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        knocks: page.at === "reading"
+                        open: page.at === "reading" ? 0.3 : 0
+                    }
+                    Item { width: 1; height: 8 }
+                    Words {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        horizontalAlignment: Text.AlignHCenter
+                        style: "name"
+                        text: page.at === "reading" ? "Reading the game files" : "Drop your game here"
+                    }
+                    Words {
+                        visible: page.at === "empty"
+                        width: Math.min(parent.width, 470)
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        horizontalAlignment: Text.AlignHCenter
+                        style: "body"
+                        color: Look.text2
+                        text: "The base game with its update and DLC, a .nup, or a dump folder."
+                    }
+                    Item { width: 1; height: 8 }
+                    Strip {
+                        visible: page.at === "reading"
+                        width: 300
+                        counted: false
+                        anchors.horizontalCenter: parent.horizontalCenter
+                    }
+                    Flow {
+                        visible: page.at === "empty"
+                        width: Math.min(parent.width, choose.implicitWidth + folderButton.implicitWidth + 12)
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        spacing: 12
+                        Push { id: choose; text: "Choose files"; kind: "primary"; pic: "game"; big: true; onClicked: page.filesWanted() }
+                        Push { id: folderButton; text: "Choose folder"; pic: "folder"; big: true; onClicked: page.folderWanted() }
+                    }
+                    Words {
+                        visible: page.at === "empty"
+                        topPadding: 6
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        style: "small"
+                        text: ".nsp, .xci, .nsz, .xcz and .nup"
+                    }
+                }
+            }
+        }
+        Notice {
+            id: problem
+            width: parent.width
+            visible: page.at === "empty" && backend.problem.title !== undefined
+            title: backend.problem.title || ""
+            advice: backend.problem.advice || ""
+            Push { visible: backend.problem.keys === true; text: "Choose prod.keys"; kind: "soft"; pic: "key"; onClicked: page.keysWanted() }
+        }
+
+        // ---- The game ----
+        Card {
+            id: hero
+            width: parent.width
+            visible: !page.empty
+            radius: 24
+            pad: 24
+
+            Item {
+                width: parent.width
+                implicitHeight: Math.max(art.height, words.implicitHeight)
+
+                Item {
+                    id: art
+                    readonly property int side: Math.min(212, Math.round(hero.width * 0.32))
+                    width: side + 26
+                    height: side + 18
+                    Cover { width: art.side; height: art.side; picture: page.game.cover || ""; name: page.game.name || "" }
+                    Nut {
+                        visible: page.at !== "ready"
+                        width: 100
+                        height: 100
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        knocks: page.at === "building" && !backend.progress.stopping
+                        open: page.at === "done" ? 1 : backend.progress.overall || 0
+                    }
+                }
+                Column {
+                    id: words
+                    anchors.left: art.right
+                    anchors.leftMargin: 22
+                    anchors.right: parent.right
+                    anchors.verticalCenter: implicitHeight < art.height ? art.verticalCenter : undefined
+                    spacing: 12
+
+                    Column {
+                        width: parent.width - 48
+                        spacing: 2
+                        Words { width: parent.width; style: "name"; text: page.game.name || ""; maximumLineCount: 2; elide: Text.ElideRight; Accessible.role: Accessible.Heading }
+                        Words { width: parent.width; style: "small"; text: page.game.publisher || ""; visible: text !== "" }
+                    }
+
+                    // Ready: what it is, and whether it can be built here
+                    Flow {
+                        visible: page.at === "ready"
+                        width: parent.width
+                        spacing: 8
+                        Chip { visible: text !== ""; pic: "update"; text: page.version() }
+                        Chip { visible: page.game.dlc > 0; pic: "layers"; text: page.game.dlc + " DLC" }
+                        Chip { visible: page.game.need !== undefined; pic: "storage"; text: page.game.need || ""; warn: page.game.tight === true }
+                        Chip { visible: page.game.checked === "good"; pic: "check"; text: "Files checked" }
+                    }
+                    Row {
+                        visible: page.at === "ready" && !page.checking
+                        width: parent.width
+                        spacing: 12
+                        Mark { id: mark; state_: page.buildable && !page.game.tight && page.game.checked !== "bad" ? "done" : page.game.support === "profile" || page.game.checked === "bad" ? "bad" : "warn" }
+                        Column {
+                            width: parent.width - mark.width - 12
+                            spacing: 2
+                            Words { width: parent.width; topPadding: 3; style: "label"; text: page.verdict()[0] }
+                            Words { width: parent.width; style: "small"; text: page.verdict()[1]; visible: text !== "" }
+                        }
+                    }
+                    Flow {
+                        visible: page.at === "ready" && !page.checking && page.game.support !== "phone"
+                        width: parent.width
+                        topPadding: 4
+                        spacing: 12
+                        Push {
+                            text: backend.options.dryRun ? "Dry run" : "Build"
+                            kind: "primary"
+                            pic: "build"
+                            big: true
+                            implicitWidth: 160
+                            visible: page.buildable
+                            tip: "Ctrl+B"
+                            onClicked: backend.build()
+                        }
+                        Push { visible: page.game.support === "version" && !page.forced; text: "Build anyway"; big: true; pic: "build"; onClicked: backend.setOption("anyVersion", true) }
+                        Push {
+                            visible: page.game.support === "profile"
+                            text: "Update profiles"
+                            kind: "primary"
+                            pic: "download"
+                            big: true
+                            enabled: backend.profiles.state !== "updating"
+                            onClicked: backend.updateProfiles()
+                        }
+                        Push { visible: page.game.kind === "files" && page.buildable; text: "Check files"; big: true; onClicked: backend.checkFiles() }
+                    }
+                    Strip { visible: page.at === "ready" && backend.profiles.state === "updating"; width: parent.width; counted: false }
+
+                    // Building, or checking the files
+                    Column {
+                        visible: page.at === "building" || page.at === "ready" && page.checking
+                        width: parent.width
+                        spacing: 10
+                        Item {
+                            width: parent.width
+                            height: step.height
+                            Words { id: step; style: "label"; text: backend.progress.stopping ? "Stopping" : backend.progress.label || "" }
+                            Words { anchors.right: parent.right; style: "label"; visible: page.at === "building"; text: (backend.progress.percent || 0) + " %" }
+                        }
+                        Strip {
+                            width: parent.width
+                            counted: page.at === "building" ? !backend.progress.stopping : backend.progress.counted === true
+                            fraction: (page.at === "building" ? backend.progress.overall : backend.progress.fraction) || 0
+                        }
+                        Item {
+                            width: parent.width
+                            height: 20
+                            Words { style: "small"; text: backend.progress.count || "" }
+                            Words { anchors.right: parent.right; style: "small"; text: backend.progress.elapsed || "" }
+                        }
+                        Push { text: "Stop"; kind: "danger"; pic: "stop"; enabled: !backend.progress.stopping; onClicked: backend.stop() }
+                    }
+
+                    // Done
+                    Column {
+                        visible: page.at === "done"
+                        width: parent.width
+                        spacing: 12
+                        Row {
+                            width: parent.width
+                            spacing: 12
+                            Mark { id: doneMark }
+                            Column {
+                                width: parent.width - doneMark.width - 12
+                                spacing: 2
+                                Words { width: parent.width; topPadding: 3; style: "label"; text: page.outcome()[0] }
+                                Words { width: parent.width; style: "small"; text: page.outcome()[1]; wrapMode: Text.WrapAnywhere }
+                            }
+                        }
+                        Strip { visible: backend.busy === "export"; width: parent.width; counted: false }
+                        Flow {
+                            visible: !backend.result.dryRun
+                            width: parent.width
+                            spacing: 12
+                            Push {
+                                text: "Export for phone"
+                                kind: "primary"
+                                pic: "share"
+                                big: true
+                                enabled: backend.busy === "" && backend.result.ready === true
+                                onClicked: page.exportWanted()
+                            }
+                            Push { text: "Open folder"; pic: "folder"; big: true; enabled: backend.busy === "" && backend.result.ready === true; onClicked: backend.openOutput() }
+                        }
+                        Push { visible: backend.result.dryRun === true; text: "Build"; kind: "primary"; pic: "build"; big: true; onClicked: { backend.setOption("dryRun", false); backend.build() } }
+                    }
+
+                    // Stopped
+                    Column {
+                        visible: page.at === "failed"
+                        width: parent.width
+                        spacing: 12
+                        Row {
+                            width: parent.width
+                            spacing: 12
+                            Mark { id: badMark; state_: backend.problem.stopped ? "warn" : "bad" }
+                            Column {
+                                width: parent.width - badMark.width - 12
+                                spacing: 2
+                                Words { width: parent.width; topPadding: 3; style: "label"; text: backend.problem.title || "" }
+                                Words { width: parent.width; style: "small"; text: backend.problem.advice || "" }
+                            }
+                        }
+                        Flow {
+                            width: parent.width
+                            spacing: 12
+                            Push { text: backend.problem.stopped ? "Go on" : "Try again"; kind: "primary"; pic: "build"; big: true; onClicked: { log.open = false; backend.build() } }
+                            Push { text: log.open ? "Hide log" : "Show log"; pic: "log"; big: true; onClicked: log.open = !log.open }
+                        }
+                    }
+                }
+                // Another game: the chosen one is put aside
+                Tap {
+                    visible: page.at === "ready" || page.at === "done" || page.at === "failed"
+                    enabled: backend.busy === ""
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    implicitWidth: 38
+                    implicitHeight: 38
+                    radius: 19
+                    fill: Look.tint
+                    text: "Another game"
+                    onClicked: backend.clearGame()
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 500
+                    ToolTip.text: text
+                    contentItem: Item { Pic { anchors.centerIn: parent; name: "close"; size: 18 } }
+                }
+            }
+        }
+        Notice {
+            width: parent.width
+            visible: page.at === "ready" && page.game.support === "profile" && backend.profiles.message !== ""
+            title: backend.profiles.message
+            bad: backend.profiles.state === "failed"
+            Push { visible: backend.profiles.state === "release"; text: "Open releases"; kind: "soft"; pic: "external"; onClicked: backend.open("releases") }
+        }
+        LogCard { id: log; width: parent.width; visible: backend.log.count > 0 }
+
+        side: [
+            // ---- The steps ----
+            Section { text: "Steps"; first: true; visible: steps.visible },
+            Card {
+                id: steps
+                width: parent.width
+                visible: page.at === "building" || page.at === "failed" && stepRows.count > 0
+                pad: 10
+                Repeater {
+                    id: stepRows
+                    model: backend.progress.rows || []
+                    Item {
+                        required property var modelData
+                        width: parent.width
+                        height: 44
+                        Mark {
+                            id: stepMark
+                            x: 10
+                            size: 26
+                            anchors.verticalCenter: parent.verticalCenter
+                            state_: modelData.state === "now" && page.at === "failed" ? "warn" : modelData.state === "now" && backend.progress.stopping ? "next" : modelData.state
+                        }
+                        Words {
+                            anchors.left: stepMark.right
+                            anchors.leftMargin: 14
+                            anchors.right: took.left
+                            anchors.rightMargin: 8
+                            anchors.verticalCenter: parent.verticalCenter
+                            style: "label"
+                            font.weight: modelData.state === "now" ? Font.Bold : Font.Medium
+                            color: modelData.state === "next" ? Look.text2 : Look.text
+                            text: modelData.label
+                            elide: Text.ElideRight
+                            wrapMode: Text.NoWrap
+                        }
+                        Words {
+                            id: took
+                            anchors.right: parent.right
+                            anchors.rightMargin: 12
+                            anchors.verticalCenter: parent.verticalCenter
+                            style: "small"
+                            text: modelData.state === "now" && page.at === "building" && backend.progress.counted ? Math.floor(backend.progress.fraction * 100) + " %" : modelData.took
+                        }
+                    }
+                }
+            },
+
+            // ---- What comes next ----
+            Section { text: "On the device"; first: true; visible: next.visible },
+            Card {
+                id: next
+                width: parent.width
+                visible: page.at === "done" && !backend.result.dryRun
+                pad: 6
+                Setting {
+                    visible: !backend.result.pushed
+                    live: false
+                    pic: "folder"
+                    title: "Put it where your games are"
+                    value: "Export it into the folder Peanuts Native looks in, such as Peanut Roms on the phone or the SD card."
+                }
+                Setting {
+                    live: false
+                    pic: "companion"
+                    title: "Open Peanuts Native"
+                    value: "It finds the game and its pack by itself. A second build on the device is not needed."
+                }
+            },
+
+            // ---- Options ----
+            Section { text: "Options"; first: !steps.visible; visible: options.visible },
+            Card {
+                id: options
+                property bool advanced: false
+
+                width: parent.width
+                visible: page.at === "ready" && page.game.support !== "phone" || page.at === "failed"
+                pad: 6
+
+                Setting {
+                    visible: page.game.updates !== undefined && page.game.updates.length > 1
+                    live: false
+                    pic: "update"
+                    title: "Game version"
+                    value: "The update that goes into the pack."
+                    trailing: Choice {
+                        title: "Game version"
+                        choices: [{ "key": "", "label": "Newest" }].concat((page.game.updates || []).map(u => ({ "key": String(u.version), "label": u.label })))
+                        picked: String(backend.options.update)
+                        onPick: key => backend.setOption("update", key)
+                    }
+                }
+                Toggle {
+                    pic: "companion"
+                    title: "Copy to the phone"
+                    on: backend.options.push
+                    onText: "After the build, over USB debugging."
+                    offText: "The pack stays on this PC. Export it when it is done."
+                    onFlipped: to => backend.setOption("push", to)
+                }
+                Setting {
+                    visible: backend.options.push
+                    sub: true
+                    live: false
+                    pic: "link"
+                    title: "Phone"
+                    value: page.phoneWords()
+                    warn: backend.devices.state === "done" && !backend.devices.list.some(d => d.ready)
+                    trailing: Row {
+                        spacing: 8
+                        Choice {
+                            visible: backend.devices.list.length > 1
+                            title: "Phone"
+                            choices: [{ "key": "", "label": "The one connected" }].concat(backend.devices.list.map(d => ({ "key": d.serial, "label": d.name })))
+                            picked: backend.options.serial
+                            onPick: key => backend.setOption("serial", key)
+                        }
+                        Push { text: "Look again"; kind: "quiet"; implicitHeight: 38; enabled: backend.devices.state !== "looking"; onClicked: backend.findDevices() }
+                    }
+                }
+                Setting {
+                    pic: "settings"
+                    title: "Advanced"
+                    value: options.advanced ? "" : page.advancedWords()
+                    onChosen: options.advanced = !options.advanced
+                    trailing: Pic { name: "chevron-down"; size: 18; ink: Look.text2; rotation: options.advanced ? 180 : 0; anchors.verticalCenter: parent ? parent.verticalCenter : undefined }
+                }
+                Toggle {
+                    visible: options.advanced
+                    sub: true
+                    pic: "layers"
+                    title: "Any update version"
+                    on: backend.options.anyVersion
+                    onText: "Builds a version the profile does not know. It may not run."
+                    offText: "Only versions the profile supports."
+                    onFlipped: to => backend.setOption("anyVersion", to)
+                }
+                Toggle {
+                    visible: options.advanced && page.game.kind === "files"
+                    sub: true
+                    pic: "copies"
+                    title: "Import again"
+                    on: backend.options.forceNup
+                    onText: "Makes the .nup again, for example after adding DLC."
+                    offText: "A .nup that is up to date is used again."
+                    onFlipped: to => backend.setOption("forceNup", to)
+                }
+                Toggle {
+                    visible: options.advanced
+                    sub: true
+                    pic: "passes"
+                    title: "Skip shaders"
+                    on: backend.options.noShaders
+                    onText: "Only the game's code. The pack does not draw without its shaders."
+                    offText: "The pack gets its shaders."
+                    onFlipped: to => backend.setOption("noShaders", to)
+                }
+                Toggle {
+                    visible: options.advanced
+                    sub: true
+                    pic: "terminal"
+                    title: "Dry run"
+                    on: backend.options.dryRun
+                    onText: "Only shows the commands in the log. Nothing is written."
+                    offText: "Builds for real."
+                    onFlipped: to => backend.setOption("dryRun", to)
+                }
+            },
+
+            // ---- Files ----
+            Section { text: "Files"; first: page.empty; visible: fileRows.visible },
+            Card {
+                id: fileRows
+                width: parent.width
+                visible: page.at !== "building" && page.at !== "done"
+                pad: 6
+                Setting {
+                    pic: "key"
+                    title: "prod.keys"
+                    value: backend.keysFile || "Not chosen. Your own prod.keys open your game files."
+                    warn: !backend.keysFile
+                    chevron: true
+                    onChosen: page.keysWanted()
+                }
+                Setting {
+                    pic: "folder"
+                    title: "Save to"
+                    value: backend.prefs.output || "Beside the game file"
+                    chevron: true
+                    onChosen: page.outputWanted()
+                    trailing: Push { visible: backend.prefs.output !== ""; text: "Reset"; kind: "quiet"; implicitHeight: 38; onClicked: backend.setPref("output", "") }
+                }
+            },
+
+            // ---- How it goes, before the first game ----
+            Section { text: "How it goes"; visible: how.visible },
+            Card {
+                id: how
+                width: parent.width
+                visible: page.empty
+                pad: 6
+                Setting { live: false; pic: "game"; title: "Add your game"; value: "Dumped from your own console, with its update and DLC." }
+                Setting { live: false; pic: "build"; title: "Build it here"; value: "Once for each game. A PC does it much faster than the device." }
+                Setting { live: false; pic: "share"; title: "Take it to the device"; value: "Export it, or copy it over USB. Peanuts Native finds it by itself." }
+            }
+        ]
+    }
+
+    // ---- Words ----
+    function version() {
+        const picked = backend.options.update
+        const found = (game.updates || []).find(u => String(u.version) === String(picked))
+        const label = found ? found.label : game.version
+        return label ? "Version " + label : ""
+    }
+    function verdict() {
+        if (game.checked === "bad")
+            return ["A file is damaged or incomplete", "The log names it. Your files are unchanged."]
+        if (game.support === "profile")
+            return ["This game has no profile yet", "Update the game profiles. If it is still missing, the game is not supported yet."]
+        if (game.support === "phone")
+            return ["This game has to be built on the device", "A step of it only works in the Peanuts app. Copy the game files there and use Build."]
+        if (game.support === "version" && !forced)
+            return ["This version is not supported yet", "Supported: " + game.supported + ". Add that update to the files."]
+        if (game.tight)
+            return ["Space is tight", "The import needs about " + game.need + ", " + game.free + " is free."]
+        if (game.support === "version")
+            return ["Ready to build", "The profile does not know this version. It may not run."]
+        return ["Ready to build", game.kind === "files" && game.free ? game.free + " free where it is saved." : ""]
+    }
+    function outcome() {
+        const r = backend.result
+        if (r.dryRun)
+            return ["Dry run finished", "The log has the commands. Nothing was written."]
+        if (backend.busy === "export")
+            return ["Exporting", "Keep the phone or the card connected."]
+        if (r.exported)
+            return ["Exported for your phone", r.exported]
+        if (r.pushed)
+            return ["Built and copied to the phone", "Open Peanuts Native, the game is in the library. It took " + r.took + "."]
+        return ["Ready for your device", "The build took " + r.took + ". Export it to the phone or an SD card."]
+    }
+    function phoneWords() {
+        const found = backend.devices.list, ready = found.filter(d => d.ready)
+        if (backend.devices.state === "looking")
+            return "Looking for phones"
+        if (ready.length > 0) {
+            const picked = found.find(d => d.serial === backend.options.serial)
+            return picked ? picked.name : ready.length === 1 ? ready[0].name : ready.length + " phones are connected. Pick one."
+        }
+        if (found.length > 0)
+            return "Allow USB debugging on " + found[0].name + ", then look again."
+        return backend.devices.state === "done" ? "No phone found. Turn on USB debugging and plug it in." : ""
+    }
+    function advancedWords() {
+        const o = backend.options
+        const on = [[o.anyVersion, "any update version"], [o.forceNup, "import again"], [o.noShaders, "skip shaders"], [o.dryRun, "dry run"]].filter(x => x[0]).map(x => x[1])
+        return on.length ? "On: " + on.join(", ") : "For testing and special cases."
+    }
+}
