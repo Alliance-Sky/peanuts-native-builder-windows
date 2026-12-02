@@ -24,8 +24,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          SHA=$(curl -fsSL https://api.github.com/repos/igawa6/peanuts-native/commits/dev | jq -r '.sha[:8]')
-          REL_TAG=$(curl -fsSL https://api.github.com/repos/igawa6/peanuts-native/releases/latest | jq -r '.tag_name')
+          SHA=$(gh api repos/igawa6/peanuts-native/commits/dev --jq '.sha[:8]')
+          REL_TAG=$(gh api repos/igawa6/peanuts-native/releases/latest --jq '.tag_name')
           APP_VER=$(echo "$REL_TAG" | sed -E 's/^v//; s/-.*//')
           echo "upstream_sha=${SHA}" >> "$GITHUB_OUTPUT"
           echo "tag_name=${REL_TAG}" >> "$GITHUB_OUTPUT"
@@ -88,9 +88,8 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          Invoke-WebRequest -Uri "https://micro.mamba.pm/api/micromamba/win-64/latest" -OutFile "micromamba.tar.bz2"
-          tar -xf micromamba.tar.bz2 Library/bin/micromamba.exe
-          .\Library\bin\micromamba.exe create -y -p dist\PeanutsBuilder\env -f upstream\android\environment.yml
+          Invoke-WebRequest -Uri "https://github.com/mamba-org/micromamba-releases/releases/latest/download/micromamba-win-64" -OutFile "micromamba.exe" -MaximumRetryCount 3 -RetryIntervalSec 5
+          .\micromamba.exe create -y -p dist\PeanutsBuilder\env -f upstream\android\environment.yml
           .\dist\PeanutsBuilder\env\python.exe -m pip install --no-cache-dir PySide6-Essentials==6.12.1
           # only what the window uses; the licence texts (the dist-info folders) stay
           $qt = "dist\PeanutsBuilder\env\Lib\site-packages\PySide6"
@@ -119,28 +118,19 @@ jobs:
           $ErrorActionPreference = 'Stop'
           Copy-Item -Recurse -Force gui dist\PeanutsBuilder\gui
           New-Item -ItemType Directory -Force dist\PeanutsBuilder\upstream | Out-Null
-          foreach ($dir in @("dm\games", "dm\gfx\nvn", "dm\gfx\tools", "dm\host", "dm\peanuts\profile", "dm\peanuts\reuse", "dm\tools", "peanuts\scripts", "scripts")) {
+          foreach ($dir in @("dm\games", "dm\gfx\nvn", "dm\gfx\tools", "dm\host", "dm\peanuts\profile", "dm\peanuts\reuse", "dm\third_party\ryujinx\src\Ryujinx.Graphics.Shader", "dm\tools", "peanuts\scripts", "scripts")) {
             if (Test-Path "upstream\$dir") {
               $dest = "dist\PeanutsBuilder\upstream\$dir"
               New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null
               Copy-Item -Recurse -Force "upstream\$dir" $dest
             }
           }
-          foreach ($f in @("peanuts\VERSION", "peanuts\games.tsv", "peanuts\games.json", "peanuts\release-titles.txt")) {
+          foreach ($f in @("dm\ios\tools\ios_metal.py", "peanuts\VERSION", "peanuts\games.tsv", "peanuts\games.json", "peanuts\release-titles.txt")) {
             if (Test-Path "upstream\$f") {
               $dest = "dist\PeanutsBuilder\upstream\$f"
               New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null
               Copy-Item -Force "upstream\$f" $dest
             }
-          }
-          # The files the shader library's chain version is made of (dmsh_chain.FILES): some sit outside the folders above
-          # (dm/ios/tools, dm/third_party/ryujinx), and without them every pack stops at the shader build
-          $chain = & .\dist\PeanutsBuilder\env\python.exe -c "import os, sys; sys.path.insert(0, 'upstream/dm/gfx/tools'); import dmsh_chain; print('\n'.join(os.path.normpath(os.path.join('dm/gfx', f)) for f in dmsh_chain.FILES))"
-          if ($LASTEXITCODE -ne 0 -or -not $chain) { throw "dmsh_chain.FILES could not be read" }
-          foreach ($f in $chain) {
-            $dest = "dist\PeanutsBuilder\upstream\$f"
-            New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null
-            Copy-Item -Force "upstream\$f" $dest
           }
           @{
             repo = "igawa6/peanuts-native"
@@ -154,6 +144,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           .\dist\PeanutsBuilder\env\python.exe dist\PeanutsBuilder\upstream\scripts\bananative_env.py
           .\dist\PeanutsBuilder\env\python.exe dist\PeanutsBuilder\upstream\peanuts\scripts\prepare_pc_translator.py
+          .\dist\PeanutsBuilder\env\python.exe dist\PeanutsBuilder\upstream\dm\gfx\tools\dmsh_chain.py
+          .\dist\PeanutsBuilder\env\python.exe dist\PeanutsBuilder\upstream\dm\gfx\tools\vk_android_build.py --version
           .\dist\PeanutsBuilder\env\python.exe -m unittest discover -s tests -v
           $p = Start-Process -FilePath ".\dist\PeanutsBuilder\tools\nximport_cli.exe" -NoNewWindow -Wait -PassThru
           if ($p.ExitCode -eq -1073741515 -or $p.ExitCode -eq 3221225781) { throw "nximport_cli.exe failed with STATUS_DLL_NOT_FOUND" }
@@ -165,7 +157,12 @@ jobs:
           Compress-Archive -Path dist\PeanutsBuilder\* -DestinationPath dist\PeanutsBuilder-Windows-Portable.zip -Force
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (Test-Path $iscc) {
-            & $iscc "/DMyAppVersion=${{ needs.check-upstream.outputs.app_version }}" installer\PeanutsBuilder.iss
+            $appVer = "${{ needs.check-upstream.outputs.app_version }}"
+            if (-not $appVer -and (Test-Path "upstream\peanuts\VERSION")) {
+              $appVer = (Get-Content "upstream\peanuts\VERSION" -Raw).Trim()
+            }
+            if (-not $appVer) { $appVer = "0.1.9" }
+            & $iscc "/DMyAppVersion=$appVer" installer\PeanutsBuilder.iss
           }
 
       - name: Smoke-test GUI launch and capture Windows screenshot

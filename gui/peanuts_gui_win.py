@@ -25,6 +25,7 @@ CONFIG_PATH = Path.home() / ".peanuts_builder_win.json"
 
 IMPORT_EXTS = {".nsp", ".xci", ".nsz", ".xcz"}
 RE_TAG = re.compile(r"\s*\[[^\]]*\]")
+RE_TITLE_ID = re.compile(r"\[([0-9A-Fa-f]{16})\]")
 RE_SPLIT = re.compile(r"^progress:\s*(\d+)/(\d+)")
 RE_BUILD = re.compile(r"^progress\s+(\d+)\s+(\d+)\s*(.*)")
 RE_MOD = re.compile(r"^\s+(\S+):\s+(rewriting|done|unchanged|kept)")
@@ -118,6 +119,8 @@ def export_for_phone(game_path: str | Path, pack_path: str | Path, dest_root: st
             ups = sorted((p for p in ups_dir.iterdir() if p.is_dir() and p.name.isdigit()), key=lambda p: int(p.name))
             if ups:
                 shutil.copytree(ups[-1], target / "updates" / ups[-1].name, dirs_exist_ok=True)
+    elif gp.is_dir() and (gp / "exefs").is_dir():
+        shutil.copytree(gp / "exefs", target / "exefs", dirs_exist_ok=True)
     pack_rel = Path(pp.parent.name) / pp.name if pp.parent.name.endswith("-work") else Path(pp.name)
     pack_dest = target / pack_rel
     if pack_dest.exists():
@@ -489,8 +492,17 @@ def build_command(
         cmd += ["--keys", keys_path.strip()]
     if update.strip():
         cmd += ["--update", update.strip()]
-    if output_dir.strip():
-        cmd += ["--nup", output_dir.strip()]
+    out_clean = output_dir.strip()
+    single_in = Path(inputs[0]) if len(inputs) == 1 else None
+    is_direct_pack = bool(
+        single_in is not None
+        and (
+            single_in.suffix.lower() == ".nup"
+            or (single_in.is_dir() and ((single_in / "base" / "exefs").is_dir() or (single_in / "exefs").is_dir()))
+        )
+    )
+    if out_clean and not is_direct_pack:
+        cmd += ["--nup", out_clean]
     if importer_exe and importer_exe.is_file():
         cmd += ["--importer", str(importer_exe)]
     if any_version:
@@ -507,6 +519,10 @@ def build_command(
             cmd += ["--serial", serial.strip()]
 
     extra: list[str] = []
+    if out_clean and is_direct_pack and single_in is not None:
+        m_tid = RE_TITLE_ID.search(single_in.name)
+        work_name = f"{m_tid.group(1).upper()}-work" if m_tid else f"{single_in.stem}-work"
+        extra += ["--out", str(Path(out_clean) / work_name / "android-pack")]
     if jobs.strip().isdigit() and int(jobs.strip()) > 0:
         extra += ["-J", str(int(jobs.strip()))]
     if no_shaders:
@@ -522,12 +538,14 @@ def tool_env(repo_dir: Path, base_env: dict[str, str] | None = None) -> dict[str
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONUNBUFFERED"] = "1"
     py_dir = Path(sys.executable).resolve().parent
-    dotnet_dir = py_dir / "dotnet"
-    extra_bins = [py_dir, py_dir / "Library" / "bin", py_dir / "Scripts", dotnet_dir]
+    dotnet_dir = next((p for p in (py_dir / "dotnet", py_dir / "Library" / "dotnet") if p.is_dir()), None)
+    extra_bins = [py_dir, py_dir / "Library" / "bin", py_dir / "Scripts"]
+    if dotnet_dir is not None:
+        extra_bins.append(dotnet_dir)
     existing = env.get("PATH", "").split(os.pathsep)
     add = [str(p) for p in extra_bins if p.is_dir()]
     env["PATH"] = os.pathsep.join(add + [p for p in existing if p and p not in add])
-    if dotnet_dir.is_dir():
+    if dotnet_dir is not None:
         env["DOTNET_ROOT"] = str(dotnet_dir)
         env["DOTNET_MULTILEVEL_LOOKUP"] = "0"
     tools_dir = app_root() / "tools"
@@ -537,12 +555,36 @@ def tool_env(repo_dir: Path, base_env: dict[str, str] | None = None) -> dict[str
     meta = repo_dir / ".builder_upstream.json"
     if meta.is_file() and "DM_PACKER_COMMIT" not in env:
         try:
-            sha = json.loads(meta.read_text(encoding="utf-8")).get("sha", "")
-            if sha:
+            sha = json.loads(meta.read_text(encoding="utf-8-sig")).get("sha", "")
+            if sha and sha != "latest":
                 env["DM_PACKER_COMMIT"] = sha
         except Exception:
             pass
     return env
+
+
+def _replace_dir(src: Path, dst: Path, preserve_subdirs: tuple[str, ...] = ()) -> None:
+    """Replace dst with src cleanly so deleted upstream files don't linger, while preserving specified subdirs."""
+    preserved: list[tuple[str, Path]] = []
+    if dst.is_dir():
+        with tempfile.TemporaryDirectory(prefix="peanuts_keep_", dir=str(dst.parent)) as keep_tmp:
+            keep_root = Path(keep_tmp)
+            for name in preserve_subdirs:
+                sub = dst / name
+                if sub.exists():
+                    saved = keep_root / name
+                    shutil.move(str(sub), str(saved))
+                    preserved.append((name, saved))
+            shutil.rmtree(dst)
+            shutil.copytree(src, dst)
+            for name, saved in preserved:
+                target = dst / name
+                if target.exists():
+                    shutil.rmtree(target) if target.is_dir() else target.unlink()
+                shutil.move(str(saved), str(target))
+    else:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(src, dst)
 
 
 def sync_upstream_profiles(repo_dir: Path, log_fn) -> tuple[bool, str]:
@@ -551,15 +593,15 @@ def sync_upstream_profiles(repo_dir: Path, log_fn) -> tuple[bool, str]:
         UPSTREAM_COMMIT_API,
         headers={"User-Agent": "PeanutsNativeBuilder/1.0"},
     )
-    short_sha = "latest"
+    short_sha = ""
     try:
         with urllib.request.urlopen(req, timeout=20) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-            short_sha = data.get("sha", "")[:8] or "latest"
+            short_sha = data.get("sha", "")[:8]
     except Exception:
         pass
 
-    log_fn(f"Downloading {UPSTREAM_REPO} ({UPSTREAM_BRANCH} @ {short_sha})...")
+    log_fn(f"Downloading {UPSTREAM_REPO} ({UPSTREAM_BRANCH} @ {short_sha or 'latest'})...")
     with tempfile.TemporaryDirectory(prefix="peanuts_upd_") as tmp:
         tmp_path = Path(tmp)
         tar_path = tmp_path / "upstream.tar.gz"
@@ -576,21 +618,33 @@ def sync_upstream_profiles(repo_dir: Path, log_fn) -> tuple[bool, str]:
             needed = (
                 f"{top_prefix}/dm/games/",
                 f"{top_prefix}/dm/gfx/nvn/",
-                f"{top_prefix}/dm/gfx/tools/dmsh_chain.lock",
+                f"{top_prefix}/dm/gfx/tools/",
+                f"{top_prefix}/dm/ios/tools/ios_metal.py",
                 f"{top_prefix}/dm/peanuts/profile/",
                 f"{top_prefix}/dm/peanuts/reuse/",
+                f"{top_prefix}/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/",
+                f"{top_prefix}/dm/tools/",
                 f"{top_prefix}/peanuts/scripts/",
+                f"{top_prefix}/peanuts/VERSION",
                 f"{top_prefix}/peanuts/games.tsv",
                 f"{top_prefix}/peanuts/games.json",
                 f"{top_prefix}/peanuts/release-titles.txt",
                 f"{top_prefix}/scripts/",
             )
+            skip_bins = (
+                f"{top_prefix}/dm/gfx/tools/dmsh_xlate_bin/",
+                f"{top_prefix}/dm/gfx/tools/spirv_cross_bin/",
+            )
             filtered = [
                 m for m in members
                 if any(m.name == p.rstrip("/") or m.name.startswith(p) for p in needed)
+                and not any(m.name == s.rstrip("/") or m.name.startswith(s) for s in skip_bins)
                 and ".." not in Path(m.name).parts
             ]
-            tf.extractall(tmp_path, members=filtered)
+            try:
+                tf.extractall(tmp_path, members=filtered, filter="data")
+            except TypeError:
+                tf.extractall(tmp_path, members=filtered)
 
         extracted = tmp_path / top_prefix
         ok, msg = check_lock_compatible(
@@ -601,22 +655,51 @@ def sync_upstream_profiles(repo_dir: Path, log_fn) -> tuple[bool, str]:
             return False, msg
 
         for rel in (
-            "dm/games", "dm/gfx/nvn", "dm/peanuts/profile", "dm/peanuts/reuse",
-            "peanuts/scripts", "scripts",
-            "peanuts/games.tsv", "peanuts/games.json", "peanuts/release-titles.txt",
+            "dm/games",
+            "dm/gfx/nvn",
+            "dm/peanuts/profile",
+            "dm/peanuts/reuse",
+            "dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader",
+            "dm/tools",
+            "peanuts/scripts",
+            "scripts",
         ):
             src = extracted / rel
             dst = repo_dir / rel
             if src.is_dir():
-                shutil.copytree(src, dst, dirs_exist_ok=True)
-            elif src.is_file():
+                _replace_dir(src, dst)
+
+        gfx_tools_src = extracted / "dm" / "gfx" / "tools"
+        if gfx_tools_src.is_dir():
+            _replace_dir(gfx_tools_src, repo_dir / "dm" / "gfx" / "tools", preserve_subdirs=("dmsh_xlate_bin", "spirv_cross_bin"))
+
+        for rel in (
+            "dm/ios/tools/ios_metal.py",
+            "peanuts/VERSION",
+            "peanuts/games.tsv",
+            "peanuts/games.json",
+            "peanuts/release-titles.txt",
+        ):
+            src = extracted / rel
+            dst = repo_dir / rel
+            if src.is_file():
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(src, dst)
 
         meta = repo_dir / ".builder_upstream.json"
-        meta.write_text(json.dumps({"repo": UPSTREAM_REPO, "branch": UPSTREAM_BRANCH, "sha": short_sha}, indent=2))
+        if not short_sha and meta.is_file():
+            try:
+                prev = json.loads(meta.read_text(encoding="utf-8-sig")).get("sha", "")
+                if prev and prev != "latest":
+                    short_sha = prev
+            except Exception:
+                pass
+        meta_obj = {"repo": UPSTREAM_REPO, "branch": UPSTREAM_BRANCH}
+        if short_sha:
+            meta_obj["sha"] = short_sha
+        meta.write_text(json.dumps(meta_obj, indent=2), encoding="utf-8")
         count = sum(1 for _ in (repo_dir / "dm" / "games").glob("*/game.tsv"))
-        return True, f"Updated to {short_sha} ({count} game profiles available)."
+        return True, f"Updated to {short_sha or 'latest'} ({count} game profiles available)."
 
 
 def main() -> None:

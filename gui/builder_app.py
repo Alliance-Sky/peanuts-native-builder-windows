@@ -6,7 +6,6 @@ import ctypes
 import os
 import queue
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -665,6 +664,12 @@ class Backend(QObject):
         except ValueError as exc:
             self.toast.emit(str(exc))
             return
+        if self._prefs["output"]:
+            try:
+                Path(self._prefs["output"]).mkdir(parents=True, exist_ok=True)
+            except OSError:
+                self.toast.emit("The folder to save to cannot be made. Choose another one in Files")
+                return
         self._steps = core.build_steps(self._game.get("kind") == "files", o["noShaders"], o["push"])
         self._importing = ""
         self._log.clear()
@@ -938,18 +943,18 @@ class Backend(QObject):
 
 
 def end_process(job: subprocess.Popen) -> None:
-    """Asks the tool to stop, and ends it with everything it started when it does not."""
+    """Ends the tool and everything it started. On Windows at once: a Ctrl+Break never reaches a tool started without a console."""
     try:
-        if WINDOWS:
-            job.send_signal(signal.CTRL_BREAK_EVENT)
-        else:
-            job.terminate()
-        job.wait(timeout=3)
-    except Exception:
         if WINDOWS:
             run_quiet(["taskkill", "/F", "/T", "/PID", str(job.pid)])
         else:
+            job.terminate()
+            job.wait(timeout=3)
+    except Exception:
+        try:
             job.kill()
+        except Exception:
+            pass
 
 
 # ---- Windows ----

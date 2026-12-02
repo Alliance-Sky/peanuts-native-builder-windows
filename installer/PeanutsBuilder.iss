@@ -14,6 +14,12 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 
+[InstallDelete]
+Type: filesandordirs; Name: "{app}\upstream"
+Type: filesandordirs; Name: "{app}\gui"
+Type: filesandordirs; Name: "{app}\tools"
+Type: filesandordirs; Name: "{app}\env"
+
 [Files]
 Source: "..\dist\PeanutsBuilder\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
