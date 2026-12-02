@@ -50,8 +50,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR lpCmdLine, int nCmd
     ZeroMemory(&si, sizeof(si));
     ZeroMemory(&pi, sizeof(pi));
     si.cb = sizeof(si);
-    si.dwFlags = STARTF_USESHOWWINDOW;
-    si.wShowWindow = SW_HIDE;
+    // no console window comes from CREATE_NO_WINDOW; a hiding show state here would also hide the window's first show
 
     BOOL ok = CreateProcessW(
         py_path,

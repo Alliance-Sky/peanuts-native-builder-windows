@@ -122,6 +122,15 @@ jobs:
               Copy-Item -Force "upstream\$f" $dest
             }
           }
+          # The files the shader library's chain version is made of (dmsh_chain.FILES): some sit outside the folders above
+          # (dm/ios/tools, dm/third_party/ryujinx), and without them every pack stops at the shader build
+          $chain = & .\dist\PeanutsBuilder\env\python.exe -c "import os, sys; sys.path.insert(0, 'upstream/dm/gfx/tools'); import dmsh_chain; print('\n'.join(os.path.normpath(os.path.join('dm/gfx', f)) for f in dmsh_chain.FILES))"
+          if ($LASTEXITCODE -ne 0 -or -not $chain) { throw "dmsh_chain.FILES could not be read" }
+          foreach ($f in $chain) {
+            $dest = "dist\PeanutsBuilder\upstream\$f"
+            New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null
+            Copy-Item -Force "upstream\$f" $dest
+          }
           @{
             repo = "igawa6/peanuts-native"
             branch = "dev"
