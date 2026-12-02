@@ -161,7 +161,7 @@ jobs:
             if (-not $appVer -and (Test-Path "upstream\peanuts\VERSION")) {
               $appVer = (Get-Content "upstream\peanuts\VERSION" -Raw).Trim()
             }
-            if (-not $appVer) { $appVer = "0.1.9" }
+            if (-not $appVer) { $appVer = "0.1.10" }
             & $iscc "/DMyAppVersion=$appVer" installer\PeanutsBuilder.iss
           }
 

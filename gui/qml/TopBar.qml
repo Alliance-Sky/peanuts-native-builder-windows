@@ -29,8 +29,9 @@ Rectangle {
         }
         Column {
             anchors.verticalCenter: parent.verticalCenter
-            Words { text: "Peanuts Native"; style: "heading"; font.pixelSize: 17; wrapMode: Text.NoWrap }
-            Words { text: "Builder" + (backend.version ? " " + backend.version : ""); style: "chip"; font.pixelSize: 11; font.weight: Font.Bold; color: Look.accent; wrapMode: Text.NoWrap }
+            Words { text: "Peanuts Native Builder"; style: "heading"; font.pixelSize: 17; wrapMode: Text.NoWrap }
+            // the Peanuts Native version its scripts and profiles are from, as the app's header shows its build
+            Words { visible: text !== ""; text: backend.version; style: "chip"; font.pixelSize: 11; font.weight: Font.Bold; color: Look.accent; wrapMode: Text.NoWrap }
         }
     }
 
