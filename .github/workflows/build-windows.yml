@@ -207,12 +207,23 @@ jobs:
           name: windows-gui-preview
           path: gui-preview.png
 
+      - name: Write release notes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sums = Get-ChildItem dist\PeanutsBuilder-Windows-Portable.zip, dist\PeanutsBuilder-Setup.exe -ErrorAction SilentlyContinue |
+            ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" }
+          (Get-Content .github\release-notes.md -Raw).
+            Replace('{version}', '${{ needs.check-upstream.outputs.app_version }}').
+            Replace('{sha}', '${{ needs.check-upstream.outputs.upstream_sha }}').
+            Replace('{sums}', ($sums -join "`n")) | Set-Content -Encoding utf8NoBOM dist\release-notes.md
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.check-upstream.outputs.tag_name }}
-          name: Peanuts Native Builder ${{ needs.check-upstream.outputs.app_version }} (${{ needs.check-upstream.outputs.tag_name }})
-          body: Automated Windows build tracking igawa6/peanuts-native@dev (${{ needs.check-upstream.outputs.upstream_sha }}).
+          name: Peanuts Native Builder ${{ needs.check-upstream.outputs.app_version }}
+          body_path: dist/release-notes.md
           files: |
             dist/PeanutsBuilder-Windows-Portable.zip
             dist/PeanutsBuilder-Setup.exe
