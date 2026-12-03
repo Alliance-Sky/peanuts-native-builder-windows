@@ -135,6 +135,32 @@ class WindowTests(unittest.TestCase):
         self.backend.setPref("window", "1400,900,0")
         self.assertEqual(window.property("width"), 1001)
 
+    def read(self, path):
+        from PySide6.QtCore import QUrl
+
+        self.backend.clearGame()
+        self.backend.addFiles([QUrl.fromLocalFile(str(path))])
+        self.wait(lambda: self.backend.state != "reading")
+        return self.backend.game
+
+    def test_a_nup_keeps_its_version_after_a_profile_update(self):
+        nup = self.repo / f"Sample Game [{APP}][v1].nup"
+        nup.write_bytes(b"NUP")
+        self.assertEqual(self.read(nup)["support"], "version")
+        self.backend._refresh_support()  # what Update profiles runs; it answers on a thread
+        end = time.monotonic() + 1.5
+        self.wait(lambda: time.monotonic() > end)
+        self.assertEqual(self.backend.game["support"], "version")
+
+    def test_a_flat_dump_and_only_hex_title_ids(self):
+        dump = self.repo / f"Sample Game [{APP}]"
+        (dump / "exefs").mkdir(parents=True, exist_ok=True)
+        game = self.read(dump)
+        self.assertEqual((self.backend.state, game["kind"], game["app"]), ("ready", "dump", APP))
+        odd = self.repo / "Sample Game [NOTAHEXTITLEID!!][v1].nup"
+        odd.write_bytes(b"NUP")
+        self.assertEqual(self.read(odd)["app"], "")
+
     def test_a_count_replaces_its_last_line(self):
         log = self.backend.log
         log.clear()

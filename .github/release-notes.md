@@ -25,6 +25,7 @@ The files are not signed. If Windows says "Windows protected your PC", choose **
 - **Games** lists every game with a profile and updates the profiles, **Tools** shows each tool's state, **Settings** has the theme (System, Light, Dark), reduced motion and the shader workers.
 - The window keeps its size, asks before closing over a running build and lights its taskbar button when a build ends. A desktop icon of its own.
 - Fixed: builds from v0.1.9-1 stopped at the shader step because files were missing from the download.
+- Fixed: a dump folder with `exefs` at its top is recognised like one with `base/exefs`; a `.nup` keeps its version after **Update profiles**; only a real 16-digit title ID in a file name counts as one; a game whose Oodle worker you set yourself (`DM_OODLE_OOZ`) is no longer sent to the device; **Stop and close** leaves no half-written import behind.
 
 ## Three steps
 

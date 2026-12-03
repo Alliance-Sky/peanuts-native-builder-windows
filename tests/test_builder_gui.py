@@ -165,6 +165,16 @@ C:\\g\\Game (2 titles).nsp  (2 titles, 0.01s)
             gui.drop_unfinished_import(nup)
             self.assertEqual([p.name for p in Path(tmp).iterdir()], ["Game.nsp"])
 
+    def test_an_own_oodle_worker_builds_on_the_pc(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "peanuts" / "scripts" / "peanuts_build.py"
+            script.parent.mkdir(parents=True)
+            script.write_text("PC_DECODE = {'0100A00000000000': 1}\ndef check_device_steps(app): pass\n", encoding="utf-8")
+            with mock.patch.object(gui.sys, "platform", "win32"), mock.patch.dict(gui.os.environ, {"DM_OODLE_OOZ": ""}):
+                self.assertTrue(gui.phone_only_reason(Path(tmp), "0100A00000000000"))
+            with mock.patch.object(gui.sys, "platform", "win32"), mock.patch.dict(gui.os.environ, {"DM_OODLE_OOZ": "C:/ooz.exe"}):
+                self.assertEqual(gui.phone_only_reason(Path(tmp), "0100A00000000000"), "")
+
     def test_tool_check_and_devices(self):
         rows = gui.parse_tool_check("ok Python 3.14: 3.14.10 (C:\\x)\n[RED] spirv-val: not found\nok lz4\n[RED] Tk (the window): missing\n")
         self.assertEqual([(r["name"], r["ok"]) for r in rows], [("Python 3.14", True), ("spirv-val", False), ("lz4", True)])

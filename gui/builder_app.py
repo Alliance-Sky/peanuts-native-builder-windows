@@ -47,6 +47,11 @@ def run_quiet(cmd: list[str], **kw) -> subprocess.CompletedProcess:
     )
 
 
+def title_id(name: str) -> str:
+    m = core.RE_TITLE_ID.search(name)
+    return m.group(1).upper() if m else ""
+
+
 # ---- Pictures ----
 
 
@@ -436,7 +441,7 @@ class Backend(QObject):
         saved = self._prefs["keys"]
         return saved if saved and Path(saved).is_file() else core.default_keys_path()
 
-    @Property(str, constant=True)
+    @Property(str, notify=profilesChanged)
     def version(self) -> str:
         try:
             return (self.repo_dir / "peanuts" / "VERSION").read_text(encoding="utf-8").strip()
@@ -496,7 +501,7 @@ class Backend(QObject):
         if not app:
             return
         picked = self._options["update"] or (updates[0]["version"] if updates else 0)
-        version = None if self._game["kind"] != "files" and not updates else int(picked)
+        version = self._game.get("number") if self._game["kind"] == "nup" else None if self._game["kind"] != "files" and not updates else int(picked)
         self._work(
             lambda: core.support(self.repo_dir, app, version),
             lambda got: isinstance(got, dict) and self._game.get("app") == app and self._set("game", {**self._game, **got}),
@@ -580,11 +585,11 @@ class Backend(QObject):
         first = Path(inputs[0])
         if len(inputs) == 1 and first.is_file() and first.suffix.lower() == ".nup":
             return self._inspect_nup(first)
-        if len(inputs) == 1 and first.is_dir() and (first / "base" / "exefs").is_dir():
+        if len(inputs) == 1 and first.is_dir() and ((first / "base" / "exefs").is_dir() or (first / "exefs").is_dir()):
             return self._inspect_dump(first)
         files = core.collect_import_files(inputs)
         if not files:
-            return {"problem": ("No game files there", "Add .nsp, .xci, .nsz or .xcz files, a .nup, or a dump folder with base/exefs.")}
+            return {"problem": ("No game files there", "Add .nsp, .xci, .nsz or .xcz files, a .nup, or a dump folder with exefs or base/exefs.")}
         importer = core.importer_path()
         if not importer:
             return {"problem": ("The importer is missing", "Extract the full archive again, or install the latest release.")}
@@ -608,19 +613,19 @@ class Backend(QObject):
 
     def _inspect_nup(self, nup: Path) -> dict:
         tags = core.RE_TAG.findall(nup.stem)
-        app = next((t.strip()[1:-1].upper() for t in tags if len(t.strip()) == 18), "")
+        app = title_id(nup.stem)
         number = next((int(t.strip()[2:-1]) for t in tags if t.strip()[1:2] == "v" and t.strip()[2:-1].isdigit()), None)
         picture = QImage(str(nup.with_suffix(".png")))
         builds = core.profile_builds(self.repo_dir, app) if app else {}
         return {
-            "problem": "", "kind": "nup", "app": app, "name": core.clean_game_folder_name(nup), "publisher": "",
+            "problem": "", "kind": "nup", "number": number, "app": app, "name": core.clean_game_folder_name(nup), "publisher": "",
             "version": builds.get(number, f"v{number}" if number else ""), "updates": [], "dlc": 0, "size": nup.stat().st_size,
             "picture": None if picture.isNull() else picture,
             **(core.support(self.repo_dir, app, number) if app else {"support": "ready", "supported": ""}),
         }
 
     def _inspect_dump(self, dump: Path) -> dict:
-        app = next((t.strip()[1:-1].upper() for t in core.RE_TAG.findall(dump.name) if len(t.strip()) == 18), "")
+        app = title_id(dump.name)
         builds = core.profile_builds(self.repo_dir, app) if app else {}
         updates = dump / "updates"
         numbers = sorted((int(d.name) for d in updates.iterdir() if d.is_dir() and d.name.isdigit()), reverse=True) if updates.is_dir() else []
@@ -804,6 +809,12 @@ class Backend(QObject):
         self._stopping = True
         if isinstance(self._job, subprocess.Popen):
             end_process(self._job)
+            try:
+                self._job.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+        if self._importing:  # the window closes before _build_done could clean up
+            core.drop_unfinished_import(Path(self._importing))
 
     def close(self) -> None:
         self._cover_dir.cleanup()

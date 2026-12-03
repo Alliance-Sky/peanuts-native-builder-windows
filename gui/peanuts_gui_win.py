@@ -344,7 +344,7 @@ def phone_only_reason(repo_dir: Path, app: str) -> str:
         rules = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(rules)
         rules.check_device_steps(app)
-        oodle = rules.PC_DECODE.get(app) and sys.platform == "win32"
+        oodle = rules.PC_DECODE.get(app) and sys.platform == "win32" and not os.environ.get("DM_OODLE_OOZ")  # an own worker builds it here
     except SystemExit as stop:
         return str(stop)
     except Exception:
