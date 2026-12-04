@@ -380,6 +380,87 @@ AppPage {
         onOpened: keepSave.forceActiveFocus()
     }
 
+    // ---- The live log follows the device shown here ----
+    Binding {
+        target: backend.reports
+        property: "watching"
+        value: page.shown && page.chosen !== null && page.chosen.connected === true ? page.chosen.serial : ""
+    }
+
+    // ---- A report was made: its folder, what is in it, and its text to copy. The PC posts nothing ----
+    Popup {
+        id: made
+        objectName: "report"
+        readonly property var report: backend.reports.report
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(640, page.width - 40)
+        padding: 24
+        modal: true
+        Overlay.modal: Rectangle { color: "#8C000000" }
+        background: Rectangle { radius: 24; color: Look.card; border.color: Look.cardStroke; border.width: 1 }
+        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Look.enter } }
+        contentItem: Column {
+            spacing: 10
+            Words { width: parent.width; text: "The report about " + (made.report.name || "the game") + " is ready"; style: "heading" }
+            Words {
+                width: parent.width
+                color: Look.text2
+                text: "Its folder is open. Write what happened and what you expected in report.md, then post it yourself where you report problems. Your folders show as <your folder>, and the device's serial number is left out."
+            }
+            Words { width: parent.width; style: "small"; text: made.report.folder || ""; wrapMode: Text.WrapAnywhere }
+            Repeater {
+                model: made.report.files || []
+                Words {
+                    required property var modelData
+                    width: parent.width
+                    style: "small"
+                    text: modelData.size + "  ·  " + modelData.name
+                    wrapMode: Text.WrapAnywhere
+                }
+            }
+            Rectangle {
+                width: parent.width
+                height: Math.max(110, Math.min(220, page.height - 430))   // the popup fits the smallest window
+                radius: 14
+                color: Look.bg
+                Flickable {
+                    id: preview
+                    anchors.fill: parent
+                    anchors.margins: 12
+                    clip: true
+                    contentHeight: reportText.implicitHeight
+                    boundsBehavior: Flickable.StopAtBounds
+                    ScrollBar.vertical: Scroller {}
+                    Text {
+                        id: reportText
+                        width: preview.width - 10
+                        text: made.report.text || ""
+                        textFormat: Text.PlainText
+                        wrapMode: Text.WrapAnywhere
+                        font.family: Look.mono
+                        font.pixelSize: 12
+                        lineHeight: 1.2
+                        color: Look.text
+                    }
+                }
+            }
+            Row {
+                topPadding: 6
+                spacing: 10
+                anchors.right: parent.right
+                Push { text: "Open the folder"; kind: "soft"; pic: "folder"; onClicked: backend.reports.openFolder() }
+                Push { text: "Close"; kind: "soft"; onClicked: made.close() }
+                Push { id: copyText; text: "Copy text"; kind: "primary"; pic: "copies"; onClicked: backend.reports.copyText() }
+            }
+        }
+        onOpened: { preview.contentY = 0; copyText.forceActiveFocus() }
+        onClosed: backend.reports.closeReport()
+        Connections {
+            target: backend.reports
+            function onReportChanged() { if (backend.reports.report.folder) made.open() }
+        }
+    }
+
     // ---- Pair over Wi-Fi ----
     Popup {
         id: pair

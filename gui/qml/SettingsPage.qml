@@ -56,6 +56,14 @@ AppPage {
                 offText: "A device's save is backed up only before another save is put on it."
                 onFlipped: to => backend.setPref("backupSaves", to ? "on" : "off")
             }
+            Toggle {
+                pic: "terminal"
+                title: "Show the device's live log"
+                on: backend.prefs.liveLog === "on"
+                onText: "While a device is connected, its view on the Devices tab shows what Peanuts Native and its game write, as it comes."
+                offText: "For testers: what Peanuts Native and its game write on the device, as it comes."
+                onFlipped: to => backend.setPref("liveLog", to ? "on" : "off")
+            }
         }
 
         Section { text: "Saves" }
