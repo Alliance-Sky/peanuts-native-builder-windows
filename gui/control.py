@@ -65,6 +65,13 @@ def read_status(serial: str, package: str) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+def _closed(serial: str, package: str) -> bool:
+    """True when status.json is there but adb may not read it: a ctl folder made by adb shell, without the setgid bit, gives the app's
+    files the app's own group in place of ext_data_rw."""
+    r = adb.shell(serial, f"cat {shlex.quote(app_dir(package) + '/ctl/status.json')}")
+    return "Permission denied" in r.err
+
+
 def send(serial: str, package: str, cmd: str, timeout: float = 30.0, **args) -> dict:
     """Sends one command and returns its last_result (ok, error, message, data). Raises GameRunning without sending when a game
     runs, NoControl when the app has no control interface, adb.AdbError when no answer comes within timeout seconds."""
@@ -83,8 +90,12 @@ def send(serial: str, package: str, cmd: str, timeout: float = 30.0, **args) -> 
         raise adb.AdbError(said or f"am start ended with {r.code}")
     end = time.monotonic() + timeout
     while time.monotonic() < end:
-        status = read_status(serial, package) or {}
-        last = status.get("last_result") or {}
+        status = read_status(serial, package)
+        if status is None and _closed(serial, package):
+            ctl = app_dir(package) + "/ctl"
+            raise adb.AdbError(f"The app answers, but adb may not read {ctl}/status.json (Permission denied): that folder was not made by the app. "
+                               f"Run adb shell chmod 2770 '{ctl}' once, then look again.")
+        last = (status or {}).get("last_result") or {}
         if last.get("id") == token and not last.get("pending"):
             return last
         time.sleep(0.5)
