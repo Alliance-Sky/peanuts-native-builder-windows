@@ -111,6 +111,21 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(self.backend.state, "failed")
         self.assertEqual(self.backend.problem["title"], "This game has no profile yet")
 
+    def test_a_built_pack_is_announced_once(self):
+        got = []
+        self.backend.packBuilt.connect(got.append)
+        try:
+            self.choose()
+            self.backend.setOption("noShaders", False)
+            self.backend.build()
+            self.wait(lambda: self.backend.state != "building")
+        finally:
+            self.backend.packBuilt.disconnect(got.append)
+        self.assertEqual(self.backend.state, "done", self.backend.log.lines)
+        self.assertEqual(len(got), 1)
+        self.assertEqual((got[0]["app"], got[0]["name"], got[0]["pack"]), (APP, "Sample Game", self.repo.as_posix()))
+        self.assertEqual(got[0]["builder"], core.builder_version())
+
     def test_every_page_and_state_draws_without_an_error(self):
         window = self.engine.rootObjects()[0]
         self.choose()

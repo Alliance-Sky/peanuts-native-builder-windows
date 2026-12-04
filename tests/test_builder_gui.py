@@ -44,6 +44,17 @@ class BuilderGuiTests(unittest.TestCase):
             self.assertIn("-J", cmd)
             self.assertIn("--no-shaders", cmd)
 
+    def test_the_builder_has_its_own_version_and_data_folder(self):
+        self.assertRegex(gui.builder_version(), r"^\d+\.\d+\.\d+$")  # VERSION at the repo root
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(gui.builder_version(Path(tmp)), "")
+            (Path(tmp) / "VERSION").write_text("1.2.3\n", encoding="utf-8")
+            self.assertEqual(gui.builder_version(Path(tmp)), "1.2.3")
+            with mock.patch.dict("os.environ", {"PEANUTS_BUILDER_DATA": tmp}):
+                self.assertEqual(gui.data_dir(), Path(tmp))
+            with mock.patch.dict("os.environ", {"PEANUTS_BUILDER_DATA": "", "LOCALAPPDATA": tmp}):
+                self.assertEqual(gui.data_dir(), Path(tmp) / "PeanutsNativeBuilder" / "data")
+
     def test_export_for_phone_nup(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

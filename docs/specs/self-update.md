@@ -1,0 +1,28 @@
+<!-- Developed by @davdxpx -->
+# Self-update
+
+**What the user gains:** the builder notices a new version by itself, downloads it, checks it and installs it. No trip to the releases page, no unpacking by hand.
+
+## Looking for a new version
+
+- On start, at most once a day, and with **Look for updates** in Settings › Updates. Settings › Updates also has a switch **Look for updates on start** (on by default) and shows the version and when it last looked.
+- It reads `release.json` of the latest release (see [versioning.md](versioning.md)) from `https://github.com/davdxpx/peanuts-native-builder-windows/releases/latest/download/release.json`. Nothing else is sent; no other host is asked.
+- `release.json` comes from the network: check every field (versions `MAJOR.MINOR.PATCH`, the two known file names only, SHA-256 as 64 hex characters) and ignore a file that does not pass.
+- Newer means a higher builder version. No network, a timeout (10 s) or a broken file: nothing is shown at start; the button in Settings says what went wrong in words.
+
+## Showing it
+
+- A quiet notice on the Build page: "Builder 1.0.1 is ready, based on Peanuts Native 0.1.12", with **Update** and **What's new** (opens the release page). It can be put away for this version.
+- While a build or the queue runs, **Update** reads "Update when the builds are done" and waits for them.
+
+## Updating
+
+- Installed copy (`unins000.exe` next to `PeanutsBuilder.exe`): download `PeanutsBuilder-Setup.exe` into `update/` in `core.data_dir()`, check its SHA-256 against `release.json`, start it with `/SILENT /SUPPRESSMSGBOXES /NORESTART`, close the window. The installer starts the builder again when it is done (an `[Run]` entry for silent installs).
+- Portable copy: download the zip, check it, unpack it next to the program folder, then a small helper waits for the builder to close, swaps the old folder for the new one (the old one kept as `<folder>.old` until the new one starts) and starts the new builder. Settings live outside the program folder and stay.
+- Download progress in the notice (MB of MB), with **Cancel**. A download is resumed when possible and is deleted after the update or when it fails its check.
+- A failed check or a failed start changes nothing: the old builder keeps running and says what happened.
+
+## Done when
+
+- Tests cover: version comparison; a release.json that fails each check; the installed and the portable path chosen right; a download whose hash does not match is thrown away; no update starts while a build runs. Tests use a local test server or a stand-in for the download, never the real installer, and never replace a real program folder.
+- Pictures for the pull request: the notice, the download in progress, Settings › Updates.

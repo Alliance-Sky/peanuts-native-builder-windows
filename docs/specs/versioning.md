@@ -1,0 +1,62 @@
+<!-- Developed by @davdxpx -->
+# Versioning
+
+**What the user gains:** the builder has a version of its own, and every release says which Peanuts Native it builds for: "Peanuts Native Builder 1.0.0, based on Peanuts Native 0.1.11". When Peanuts Native releases a new version, a builder release for it follows by itself.
+
+## Numbers
+
+- `VERSION` at the repository root holds the next builder version, `MAJOR.MINOR.PATCH` (now `1.0.0`).
+- New builder features raise MINOR (`1.1.0`), fixes and a new Peanuts Native base raise PATCH (`1.0.1`). MAJOR changes only when old packs or settings stop working.
+- The release tag is `v<builder version>` (`v1.0.0`). The old tags (`v0.1.9-1`, `v0.1.10-1`, `v0.1.11-1`) stay as they are.
+
+## Which version a release gets
+
+CI works out the version of a release:
+
+1. If no release `v<VERSION>` exists yet, the release is `VERSION`.
+2. Otherwise (a new Peanuts Native base and no new `VERSION` committed), it is the highest existing `v<MAJOR>.<MINOR>.x` with PATCH one higher.
+
+CI writes the result into the bundle's own `VERSION` (`dist/PeanutsBuilder/VERSION`), which `core.builder_version()` reads in the built app. The repository's `VERSION` is not changed by CI.
+
+## When CI builds and when it releases
+
+| Event | Builds and tests | Releases |
+|---|---|---|
+| Pull request | yes, the zip and Setup.exe as workflow artifacts | no |
+| Push to `main` | yes, artifacts | no |
+| Run by hand (`workflow_dispatch`, input `release`, default off) | yes | only with `release` on |
+| Nightly | only when Peanuts Native's latest release is a different version than the one the latest builder release is based on | yes, automatic patch release |
+
+The nightly run reads the base of the latest builder release from its `release.json` (below). Before any 1.0 release exists it treats the latest base as unknown and does not release by itself.
+
+## What a release carries
+
+- Title: `Peanuts Native Builder <builder> – based on Peanuts Native <peanuts>`.
+- Files, with unchanged names: `PeanutsBuilder-Setup.exe`, `PeanutsBuilder-Windows-Portable.zip`, and a new small `release.json`:
+
+```json
+{
+  "builder": "1.0.1",
+  "peanuts": "0.1.12",
+  "upstream": "abd711af",
+  "files": {
+    "PeanutsBuilder-Setup.exe": "<sha256, lower-case hex>",
+    "PeanutsBuilder-Windows-Portable.zip": "<sha256, lower-case hex>"
+  }
+}
+```
+
+  Self-update reads this file from `https://github.com/davdxpx/peanuts-native-builder-windows/releases/latest/download/release.json`; keep its shape.
+- The text from `.github/release-notes.md`, with a new `{builder}` placeholder next to `{version}` (the Peanuts Native version), `{sha}` and `{sums}`. The text says the builder version and the base in its first line.
+- The installer's `AppVersion` is the builder version. Give `PeanutsBuilder.iss` a fixed `AppId` so an update installs over the old copy (Inno Setup uses the name today; the fixed id must keep finding installs made so far).
+
+## In the window
+
+- The chip in the top bar shows the builder version (`1.0.0`); its tooltip says "Based on Peanuts Native 0.1.11".
+- Settings › About shows "Peanuts Native Builder 1.0.0", "Based on Peanuts Native 0.1.11 (`<commit>`)".
+
+## Done when
+
+- A pull request build, a push build and a by-hand run without `release` build and test but publish nothing; the nightly check skips when the base is unchanged.
+- The version rule is a small script with its own test (no release exists, `VERSION` already released, a higher `VERSION` committed, two patch releases in a row).
+- The README's download section names the new title.

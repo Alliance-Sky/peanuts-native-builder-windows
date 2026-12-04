@@ -69,6 +69,20 @@ def default_keys_path() -> str:
     return str(p) if p.is_file() else ""
 
 
+def builder_version(base: Path | None = None) -> str:
+    """The builder's own version (VERSION at the app's root), not the Peanuts Native version it is based on."""
+    try:
+        return ((base or app_root()) / "VERSION").read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def data_dir() -> Path:
+    """Where the builder keeps what it records (library, queue, logs); PEANUTS_BUILDER_DATA moves it, tests use that."""
+    raw = os.environ.get("PEANUTS_BUILDER_DATA", "").strip()
+    return Path(raw) if raw else Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "PeanutsNativeBuilder" / "data"
+
+
 def load_saved_prefs() -> dict:
     try:
         data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))

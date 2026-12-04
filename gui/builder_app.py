@@ -367,6 +367,7 @@ class Backend(QObject):
     busyChanged = Signal()
     toast = Signal(str)
     finished = Signal()
+    packBuilt = Signal("QVariantMap")  # once per pack a build made: the game that was built, see docs/specs/README.md
     _call = Signal(object)
 
     def __init__(self, repo_dir: Path | None = None, parent=None) -> None:
@@ -440,6 +441,8 @@ class Backend(QObject):
     def keysFile(self) -> str:
         saved = self._prefs["keys"]
         return saved if saved and Path(saved).is_file() else core.default_keys_path()
+
+    builderVersion = Property(str, lambda self: core.builder_version(), constant=True)
 
     @Property(str, notify=profilesChanged)
     def version(self) -> str:
@@ -737,6 +740,14 @@ class Backend(QObject):
                 "ready": Path(self._result.get("pack", "")).is_dir() if self._result.get("pack") else False,
             })
             self._set("state", "done")
+            if self._result["ready"] and not self._options["dryRun"]:
+                g = self._game
+                self.packBuilt.emit({
+                    "app": g.get("app", ""), "name": g.get("name", ""), "version": g.get("version", ""), "kind": g.get("kind", ""),
+                    "inputs": list(self._inputs), "pack": self._result["pack"], "game": self._result.get("game", ""),
+                    "options": dict(self._options), "took": took, "finished": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                    "builder": core.builder_version(), "peanuts": self.version,
+                })
         else:
             if self._stopping and self._importing:
                 self._work(lambda nup=self._importing: core.drop_unfinished_import(Path(nup)), lambda _got: None)
