@@ -15,6 +15,7 @@ Standalone Windows desktop builder for [Peanuts Native](https://github.com/igawa
 - **Zero manual setup**: Bundles Python 3.14, Capstone 5, `lz4`, `zbic`, `spirv-val`, .NET 10 runtime, `nximport_cli.exe`, `adb`, and the locked shader translator.
 - **The look of Peanuts Native**: its colours by day and by night, its icons, its drifting peanuts, and the peanut that cracks open while a build runs. Light, Dark or the Windows setting. Motion follows Windows' animation setting and can be reduced.
 - **Several games in a row**: drop several games, or a folder of them, and they build one after another in **Tasks**, each with its own log, the taskbar showing the progress, and the list kept across a restart.
+- **Devices**: plug in a phone or a handheld, or pair it over Wi-Fi, and the builder knows it, also while it is away. For every game on it you see whether it is ready to play, has an update waiting on the PC, needs a build or could get a newer one, and what takes up space for nothing. Copies send only what changed, carry on after a pulled cable and never leave a game half copied.
 - **Bring it up to date**: one button on a device, or on all of them, makes a plan from what each device has: what to build, what to copy, what fits and how long it takes. Each game is built once and copied to every device that needs it, two devices at a time, beside the build. Tasks for a device that is away wait until it is plugged in, tasks for a device whose game is running wait until it is closed, and the app is told to look for the new games.
 - **Library**: every pack you built, with the builder and Peanuts Native that made it, its size, and whether it is out of date. Copy it to the phone, export it or build it again from its card.
 - **To the phone**: copy the pack over USB debugging after the build, or export a ready folder to the phone or an SD card.
@@ -22,7 +23,7 @@ Standalone Windows desktop builder for [Peanuts Native](https://github.com/igawa
 - **Updates itself**: once a day it looks for a new builder, downloads it, checks it and installs it, never during a build.
 - **Always up-to-date game profiles**:
   - **Games** lists every game with a profile. **Update profiles** pulls the latest ones from `igawa6/peanuts-native` (`dev`) whenever `dmsh_chain.lock` is compatible.
-  - GitHub Actions automatically publishes a new portable `.zip` and Windows installer `.exe` whenever `igawa6/peanuts-native` publishes a new main release.
+  - Every new `igawa6/peanuts-native` main release gets a builder release with a new portable `.zip` and Windows installer `.exe`.
 
 ## Download
 Grab the latest `PeanutsBuilder-Windows-Portable.zip` or `PeanutsBuilder-Setup.exe` from [Releases](https://github.com/davdxpx/peanuts-native-builder-windows/releases). Each release is titled with the builder's own version and the Peanuts Native version it is based on, for example **Peanuts Native Builder 1.0.0 – based on Peanuts Native 0.1.11**. Every new Peanuts Native version gets a builder release of its own. From 1.0 on, an installed builder updates itself.

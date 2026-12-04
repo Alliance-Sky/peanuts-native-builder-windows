@@ -19,6 +19,7 @@ The files are not signed. If Windows says "Windows protected your PC", choose **
 |---|---|
 | ![The plan for two devices](https://raw.githubusercontent.com/davdxpx/peanuts-native-builder-windows/main/docs/builder-plan.png) | ![Tasks: a build, copies beside it and a device that waits](https://raw.githubusercontent.com/davdxpx/peanuts-native-builder-windows/main/docs/builder-tasks.png) |
 
+- **Devices.** A new **Devices** tab. Plug in a phone or a handheld, or pair it over Wi-Fi, and the builder knows it, also while it is away. For every game on it you see whether it is ready to play, has an update waiting on the PC, needs a build or could get a newer one, and what takes up space for nothing. Copies send only what changed, carry on after a pulled cable and never leave a game half copied.
 - **Bring it up to date.** One button on a device, or **Bring all devices up to date**, makes a plan from what each device has: which games need a build, which only a copy, what does not fit, and how long it takes. You tick what you want and press **Start**. Each game is built once, however many devices need it, and copied to each of them.
 - **Tasks.** **Up next** is now **Tasks**: builds and device work in one list. Copies run beside the build, two devices at a time. A device that is not plugged in, or whose game is running, waits its turn, and the app on it is told to look for the new games when the copies are done. Clean-ups and moves to the PC take only what you ticked, and only while it is still as it was.
 
