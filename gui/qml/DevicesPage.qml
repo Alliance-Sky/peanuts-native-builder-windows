@@ -167,6 +167,7 @@ AppPage {
             onForgetWanted: forget.ask()
             onPairWanted: pair.open()
             onCleanUpWanted: cleanUp.ask()
+            onSavesWanted: game => saves.ask(game)
         }
 
         side: [
@@ -178,6 +179,7 @@ AppPage {
                 onForgetWanted: forget.ask()
                 onPairWanted: pair.open()
                 onCleanUpWanted: cleanUp.ask()
+                onSavesWanted: game => saves.ask(game)
             }
         ]
     }
@@ -278,6 +280,104 @@ AppPage {
             }
         }
         onOpened: keepFiles.forceActiveFocus()
+    }
+
+    // ---- A game's saves: the backups of every device, and putting one on this device after its question ----
+    Popup {
+        id: saves
+        objectName: "saves"
+        property var card: null
+        property var game: ({})
+        property var found: ({})
+        property string chosen: ""
+        function ask(g) { card = page.chosen; game = g; chosen = ""; refresh(); open() }
+        function refresh() { found = card ? backend.saves.forGame(card.serial, game.title_id || "") : ({}) }
+        readonly property bool can: card !== null && card.connected === true && card.state === "ready" && backend.saves.busy === "" && !found.picked
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(560, page.width - 40)
+        padding: 24
+        modal: true
+        Overlay.modal: Rectangle { color: "#8C000000" }
+        background: Rectangle { radius: 24; color: Look.card; border.color: Look.cardStroke; border.width: 1 }
+        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Look.enter } }
+        contentItem: Column {
+            spacing: 10
+            Words { width: parent.width; text: "Saves of " + (saves.game.name || ""); style: "heading" }
+            Words {
+                width: parent.width
+                color: Look.text2
+                text: saves.found.picked ? "Save in a folder you picked: not backed up. The PC backs up and puts back only the saves in the app's own folder."
+                    : (saves.found.rows || []).length ? "Backups of this game from every device. Pick one to put it on the " + (saves.card ? saves.card.name : "") + "."
+                    : "No backups yet. The PC backs up the saves each time the device connects."
+            }
+            Card {
+                width: parent.width
+                pad: 6
+                visible: (saves.found.rows || []).length > 0
+                Repeater {
+                    model: saves.found.rows || []
+                    Setting {
+                        required property var modelData
+                        pic: saves.chosen === modelData.id ? "check" : "copies"
+                        title: modelData.title
+                        value: modelData.value
+                        Accessible.role: Accessible.RadioButton
+                        Accessible.checked: saves.chosen === modelData.id
+                        onChosen: saves.chosen = modelData.id
+                    }
+                }
+            }
+            Row {
+                topPadding: 10
+                spacing: 10
+                anchors.right: parent.right
+                Push { id: closeSaves; text: "Close"; kind: "soft"; onClicked: saves.close() }
+                Push {
+                    text: backend.saves.busy === "put" ? "Putting it on" : "Put this save on the " + (saves.card ? saves.card.name : "")
+                    kind: "primary"
+                    visible: (saves.found.rows || []).length > 0
+                    enabled: saves.can && saves.chosen !== ""
+                    tip: saves.card && !saves.card.connected ? "Plug it in first" : saves.card && saves.card.state === "game" ? "Not while a game runs" : ""
+                    onClicked: restore.ask()
+                }
+            }
+        }
+        onOpened: closeSaves.forceActiveFocus()
+        Connections {
+            target: backend.saves
+            function onChanged() { if (saves.opened) saves.refresh() }
+        }
+    }
+
+    Popup {
+        id: restore
+        objectName: "restore"
+        property string words: ""
+        function ask() { words = backend.saves.ask(saves.card.serial, saves.game.title_id, saves.game.name, saves.chosen); open() }
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(520, page.width - 40)
+        padding: 24
+        modal: true
+        Overlay.modal: Rectangle { color: "#8C000000" }
+        background: Rectangle { radius: 24; color: Look.card; border.color: Look.cardStroke; border.width: 1 }
+        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Look.enter } }
+        contentItem: Column {
+            spacing: 10
+            Words { width: parent.width; text: restore.words; style: "heading" }
+            Words { width: parent.width; color: Look.text2; text: "The PC writes the save beside the one there and swaps it in once it is checked. No game may run meanwhile." }
+            Row {
+                topPadding: 10
+                spacing: 10
+                anchors.right: parent.right
+                Push { id: keepSave; text: "Cancel"; kind: "soft"; onClicked: restore.close() }
+                Push {
+                    text: "Put it on the " + (saves.card ? saves.card.name : "")
+                    kind: "primary"
+                    onClicked: { backend.saves.put(saves.card.serial, saves.game.title_id, saves.chosen); restore.close(); saves.close() }
+                }
+            }
+        }
+        onOpened: keepSave.forceActiveFocus()
     }
 
     // ---- Pair over Wi-Fi ----
