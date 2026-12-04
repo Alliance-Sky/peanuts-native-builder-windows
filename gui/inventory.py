@@ -142,7 +142,7 @@ def _read(serial: str, package: str, clock: _Clock) -> dict:
         except adb.AdbError as e:  # no control interface, or no answer: the file is read as it is
             unanswered = str(e)
     status = control.read_status(serial, package)
-    inv["running"] = running or bool((status or {}).get("game", {}).get("running"))
+    inv["running"] = running or bool(((status or {}).get("game") or {}).get("running"))  # "game" is null until the app ran one
     if status is None:
         inv["note"] = "A game is running and the app has not written its status yet" if running else unanswered or "The app wrote no status"
         status = {}
