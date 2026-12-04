@@ -11,6 +11,7 @@ request; the server answers OKAY or FAIL with a hex-length message. shell,v2 fra
 """
 from __future__ import annotations
 
+import codecs
 import os
 import select
 import socket
@@ -157,6 +158,30 @@ def shell(serial: str, command: str, timeout: float = 30.0) -> Result:
                 code = body[0] if body else None
                 break
     return Result(out.decode("utf-8", "replace"), err.decode("utf-8", "replace"), code)
+
+
+def stream(serial: str, command: str, on_out: Callable[[str], None], stop: Callable[[], bool], timeout: float = 10.0) -> int | None:
+    """A shell command that goes on (logcat): on_out gets its stdout as it comes, until it ends or stop() is true. Closing the
+    connection ends the command on the device. Returns its exit code, None when it was stopped. Call it on a thread."""
+    text = codecs.getincrementaldecoder("utf-8")("replace")  # a character may be cut between two frames
+    with _connect(timeout) as s:
+        _request(s, f"host:transport:{serial}")
+        _request(s, "shell,v2,raw:" + command)
+        while not stop():
+            if not select.select([s], [], [], 0.25)[0]:
+                continue
+            try:
+                if not s.recv(5, socket.MSG_PEEK):
+                    return None  # closed without an exit code
+            except OSError as e:
+                raise AdbError(f"The connection to adb broke ({e}).") from e
+            head = _exact(s, 5)
+            kind, body = head[0], _exact(s, struct.unpack("<I", head[1:])[0])
+            if kind == 1:
+                on_out(text.decode(body))
+            elif kind == 3:
+                return body[0] if body else None
+    return None
 
 
 # -- sync: files ------------------------------------------------------------------------------------------------------

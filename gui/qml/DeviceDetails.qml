@@ -100,12 +100,24 @@ Column {
         Repeater {
             model: details.c.games || []
             Setting {
+                id: gameRow
                 required property var modelData
+                readonly property var stop: (backend.reports.stops[details.c.serial] || {})[modelData.title_id] || null   // its last run did not end normally
                 live: false
-                pic: modelData.state === "ready" ? "check" : modelData.state === "update_app" || modelData.state === "build" ? "warning" : "game"
-                warn: modelData.state === "update_app" || modelData.state === "build"
+                pic: stop || modelData.state === "update_app" || modelData.state === "build" ? "warning" : modelData.state === "ready" ? "check" : "game"
+                warn: !!stop || modelData.state === "update_app" || modelData.state === "build"
                 title: modelData.name || ""
-                value: (modelData.line || "") + (modelData.action && modelData.state !== "copying" ? (/\.$/.test(modelData.line) ? " " : ". ") + modelData.action : "")
+                value: (stop ? stop.words + " · " : "") + (modelData.line || "")
+                       + (modelData.action && modelData.state !== "copying" ? (/\.$/.test(modelData.line) ? " " : ". ") + modelData.action : "")
+                trailing: Push {
+                    visible: !!gameRow.stop
+                    text: "Make a report"
+                    kind: "tonal"
+                    pic: "log"
+                    implicitHeight: 38
+                    Accessible.name: "Make a report about " + (modelData.name || "")
+                    onClicked: backend.reports.make(details.c.serial, gameRow.stop.run)
+                }
             }
         }
     }
@@ -170,6 +182,12 @@ Column {
             tip: enabled ? "" : "Unplug it first"
             onClicked: details.forgetWanted()
         }
+    }
+
+    LiveLog {
+        width: parent.width
+        visible: backend.prefs.liveLog === "on" && details.c.connected === true
+        name: details.c.name || ""
     }
 
     function modelWords() {

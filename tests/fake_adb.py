@@ -6,7 +6,8 @@
         adb.push("serial", local, "/sdcard/x")     # lands in tmp/sdcard/x: the folder stands for every device's storage
 
 - host:version, host:devices-l and host:track-devices-l (fake.set_devices() sends the new list to every tracker);
-- host:transport:<serial>, then shell,v2,raw:<command>: the answer is shell(serial, command) -> (stdout, stderr, exit code);
+- host:transport:<serial>, then shell,v2,raw:<command>: the answer is shell(serial, command) -> (stdout, stderr, exit code); stdout
+  may be an iterable of strings for a command that goes on (logcat): each is sent as it comes, and a client that closes ends it;
 - host-serial:<serial>:features and host:host-features (fake.features; set it to "" for a server without sendrecv_v2);
 - sync: STAT, LIST, SEND and SND2 (with the file's time; zstd when asked), RECV and RCV2, QUIT on the folder;
 - files(fake) is a shell handler for the commands gui/transfers.py runs on the folder (cp -a, sha256sum, rm, mv, df, mkdir -p,
@@ -157,6 +158,11 @@ class FakeAdb:
                 if serial and request.startswith("shell,v2,raw:"):
                     conn.sendall(b"OKAY")
                     out, err, code = self.shell(serial, request.split(":", 1)[1])
+                    if not isinstance(out, str):  # a command that goes on (logcat): each piece as it comes, until it ends or the client goes
+                        for piece in out:
+                            body = piece.encode("utf-8")
+                            conn.sendall(bytes([1]) + struct.pack("<I", len(body)) + body)
+                        out = ""
                     for kind, text in ((1, out), (2, err)):
                         if text:
                             body = text.encode("utf-8")
