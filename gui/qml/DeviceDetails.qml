@@ -146,8 +146,16 @@ Column {
         width: parent.width
         spacing: 10
         Push {
-            text: details.hub.busy === "open" ? "Opening" : "Open Peanuts Native"
+            text: "Bring it up to date"
             kind: "primary"
+            pic: "build"
+            visible: (details.c.games || []).some(g => ["build", "update_pc", "newer"].indexOf(g.state) >= 0) || (details.c.leftovers || []).length > 0
+            tip: details.c.connected ? "" : "It runs when the device is plugged in"
+            onClicked: backend.upNext.bring([details.c.serial])
+        }
+        Push {
+            text: details.hub.busy === "open" ? "Opening" : "Open Peanuts Native"
+            kind: "tonal"
             pic: "play"
             enabled: details.c.connected === true && details.c.state === "ready" && details.hub.busy === ""
             tip: details.c.state === "game" ? "Not while a game runs" : ""

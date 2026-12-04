@@ -141,6 +141,9 @@ Window {
     // ---- A device came ----
     DevicePanel { onShowWanted: serial => { window.page = "devices"; devicesPage.show(serial) } }
 
+    // ---- Bring it up to date: the plan, then the Tasks list on the Build page ----
+    PlanSheet { onStarted: window.page = "build" }
+
     // ---- Closing over a build ----
     Popup {
         id: leave
@@ -156,13 +159,13 @@ Window {
             Words {
                 width: parent.width
                 style: "heading"
-                text: window.waiting > 0 ? "A build runs and " + (window.waiting === 1 ? "1 game waits" : window.waiting + " games wait") + ". Stop and close?" : "Stop the build and close?"
+                text: (window.building ? "A build runs" : "Tasks run") + (window.waiting > 0 ? " and " + (window.waiting === 1 ? "1 task waits" : window.waiting + " tasks wait") : "") + ". Stop and close?"
             }
             Words {
                 width: parent.width
                 style: "body"
                 color: Look.text2
-                text: "Finished parts are kept. The next build goes on from there." + (window.waiting > 0 ? " The games that wait are still on the list next time." : "")
+                text: "Finished parts are kept. The next build goes on from there." + (window.waiting > 0 ? " The tasks that wait are still on the list next time." : "")
             }
             Row {
                 topPadding: 10

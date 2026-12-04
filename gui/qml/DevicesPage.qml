@@ -69,6 +69,16 @@ AppPage {
         }
         Words { id: count; anchors.verticalCenter: parent.verticalCenter; style: "heading"; wrapMode: Text.NoWrap; text: page.countWords() }
         Push { id: pairButton; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; text: "Pair over Wi-Fi"; kind: "soft"; pic: "link"; onClicked: pair.open() }
+        Push {
+            anchors.right: pairButton.left
+            anchors.rightMargin: 10
+            anchors.verticalCenter: parent.verticalCenter
+            text: "Bring all devices up to date"
+            kind: "tonal"
+            pic: "build"
+            visible: page.hub.cards.filter(c => !c["new"]).length > 1 && page.width - count.implicitWidth - pairButton.width > 330
+            onClicked: backend.upNext.bringAll()
+        }
     }
 
     Split {

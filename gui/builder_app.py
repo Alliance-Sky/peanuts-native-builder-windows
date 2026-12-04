@@ -431,6 +431,8 @@ class Backend(QObject):
         import inventory
 
         self._watch = inventory.Watch(self)  # reads each device the hub finds ready
+        self._hub.deviceReady.connect(self._queue.came)  # tasks waiting for the device start
+        self._hub.found.connect(self._queue.found)
 
     # -- what QML reads --
 

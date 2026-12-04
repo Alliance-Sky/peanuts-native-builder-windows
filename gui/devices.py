@@ -22,7 +22,7 @@ import control
 import peanuts_gui_win as core
 
 FIRST_CONTROL = (0, 1, 10)  # the first Peanuts Native with the control interface
-SHOW, NOTHING = "Show what it needs", "Do nothing"  # Settings › Devices › When a device connects
+SHOW, BRING, NOTHING = "Show what it needs", "Bring it up to date without asking", "Do nothing"  # Settings › Devices › When a device connects
 
 
 # ---- Records, without a window ----
@@ -194,6 +194,7 @@ class Hub(QObject):
     # The inventory's hook: a device is allowed and its app found (serial, adb's name for the connection, package).
     # The inventory reads it on a thread and answers with setFindings(serial, {"lines": [...], "games": [...]}).
     deviceReady = Signal(str, str, str)
+    found = Signal(str)  # setFindings was called for this device
     paired = Signal(bool)
 
     def __init__(self, backend) -> None:
@@ -379,6 +380,7 @@ class Hub(QObject):
         self.records[serial]["inventory"] = {**findings, "read": time.strftime("%Y-%m-%dT%H:%M:%S")}
         self._save()
         self._changed()
+        self.found.emit(serial)
 
     # -- actions --
 

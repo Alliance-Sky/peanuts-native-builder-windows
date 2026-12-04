@@ -63,7 +63,14 @@ Popup {
                 pic: "companion"
                 onClicked: { panel.showWanted(panel.p.rows[0].serial); panel.close() }
             }
-            Push { id: later; text: "Later"; kind: "primary"; onClicked: panel.close() }
+            Push {
+                text: "Bring it up to date"
+                kind: "primary"
+                pic: "build"
+                visible: (panel.p.rows || []).some(r => r.lines.length > 0)
+                onClicked: { backend.upNext.bring(panel.p.rows.filter(r => r.lines.length > 0).map(r => r.serial)); panel.close() }
+            }
+            Push { id: later; text: "Later"; kind: "soft"; onClicked: panel.close() }
         }
     }
 }

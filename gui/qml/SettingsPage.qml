@@ -38,10 +38,12 @@ AppPage {
                 live: false
                 pic: "companion"
                 title: "When a device connects"
-                value: backend.prefs.onConnect === "Do nothing" ? "It shows up on the Devices tab, nothing more." : "A panel comes over the window and says what the device needs."
+                value: backend.prefs.onConnect === "Do nothing" ? "It shows up on the Devices tab, nothing more."
+                     : backend.prefs.onConnect === "Bring it up to date without asking" ? "What its plan ticks starts by itself once the device is read."
+                     : "A panel comes over the window and says what the device needs."
                 trailing: Choice {
                     title: "When a device connects"
-                    choices: ["Show what it needs", "Do nothing"].map(w => ({ "key": w, "label": w }))
+                    choices: ["Show what it needs", "Bring it up to date without asking", "Do nothing"].map(w => ({ "key": w, "label": w }))
                     picked: backend.prefs.onConnect
                     onPick: key => backend.setPref("onConnect", key)
                 }
