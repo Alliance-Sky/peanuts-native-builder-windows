@@ -24,7 +24,7 @@ Standalone Windows desktop builder for [Peanuts Native](https://github.com/igawa
   - GitHub Actions automatically publishes a new portable `.zip` and Windows installer `.exe` whenever `igawa6/peanuts-native` publishes a new main release.
 
 ## Download
-Grab the latest `PeanutsBuilder-Windows-Portable.zip` or `PeanutsBuilder-Setup.exe` from [Releases](https://github.com/davdxpx/peanuts-native-builder-windows/releases). Each release is titled with the builder's own version and the Peanuts Native version it is based on, for example **Peanuts Native Builder 1.0.0 – based on Peanuts Native 0.1.11**. A new Peanuts Native release brings a new builder release by itself. From 1.0 on, an installed builder updates itself.
+Grab the latest `PeanutsBuilder-Windows-Portable.zip` or `PeanutsBuilder-Setup.exe` from [Releases](https://github.com/davdxpx/peanuts-native-builder-windows/releases). Each release is titled with the builder's own version and the Peanuts Native version it is based on, for example **Peanuts Native Builder 1.0.0 – based on Peanuts Native 0.1.11**. Every new Peanuts Native version gets a builder release of its own. From 1.0 on, an installed builder updates itself.
 
 What comes next is planned in [docs/plan](docs/plan/README.md): the PC looks after every device that plays Peanuts Native.
 

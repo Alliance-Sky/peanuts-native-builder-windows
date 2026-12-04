@@ -3,7 +3,8 @@
 
 Commands go as `am start -n <package>/dev.peanuts.ctl.Command -e cmd ... -e id <token>`; the answer is status.json's
 last_result with that id and pending false. No command is sent while a game runs on the device: even an activity that
-draws nothing could pause it. send() checks that right before every command, not once per visit.
+draws nothing could pause it, and so could a command to another app while a game is in front. send() checks both right
+before every command, not once per visit.
 """
 from __future__ import annotations
 
@@ -44,6 +45,13 @@ def game_running(serial: str, package: str) -> bool:
     return r.code == 0 and bool(r.out.strip())
 
 
+def game_in_front(serial: str) -> bool:
+    """True when a game of any Peanuts Native app is the activity in front. Starting any activity then, even another app's
+    that draws nothing, pauses that game for a moment, so no command goes to any app."""
+    r = adb.shell(serial, "dumpsys activity activities | grep -m1 topResumedActivity")
+    return "dev.nxnative.android" in r.out and "GameActivity" in r.out
+
+
 def read_status(serial: str, package: str) -> dict | None:
     """The app's ctl/status.json, None when there is none yet (it is written after the first command of an app process) or it
     cannot be read. Reading sends nothing to the app."""
@@ -60,7 +68,7 @@ def read_status(serial: str, package: str) -> dict | None:
 def send(serial: str, package: str, cmd: str, timeout: float = 30.0, **args) -> dict:
     """Sends one command and returns its last_result (ok, error, message, data). Raises GameRunning without sending when a game
     runs, NoControl when the app has no control interface, adb.AdbError when no answer comes within timeout seconds."""
-    if game_running(serial, package):
+    if game_running(serial, package) or game_in_front(serial):
         raise GameRunning("A game is running on the device. The PC waits until it is closed.")
     token = "pnbw-" + secrets.token_hex(4)
     words = ["am", "start", "-n", f"{package}/{COMMAND}", "-e", "cmd", cmd]
