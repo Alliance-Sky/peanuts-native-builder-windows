@@ -1,0 +1,277 @@
+// Developed by @davdxpx
+import QtQuick
+import QtQuick.Controls.Basic
+
+// Every device that plays Peanuts Native: cards on a wide window, a list at its smallest; the picked one beside them or on its own.
+AppPage {
+    id: page
+
+    readonly property var hub: backend.hub
+    readonly property bool wide: usable >= 980
+    property string picked: ""
+    readonly property var chosen: hub.cards.find(c => c.serial === picked && !c["new"]) || (wide ? hub.cards.find(c => !c["new"]) || null : null)
+    readonly property bool alone: !wide && chosen !== null
+
+    function show(serial) { picked = serial }   // the panel's Show the device
+    onAloneChanged: flick.contentY = 0
+
+    // ---- No devices yet ----
+    Card {
+        width: parent.width
+        visible: page.hub.cards.length === 0
+        radius: 24
+        pad: 30
+        Item {
+            width: parent.width
+            height: Math.max(empty.implicitHeight, page.height - 60)
+            Column {
+                id: empty
+                width: Math.min(parent.width, 560)
+                anchors.centerIn: parent
+                spacing: 8
+                DevicePicture { name: "phone"; side: 112; anchors.horizontalCenter: parent.horizontalCenter }
+                Item { width: 1; height: 10 }
+                Words { width: parent.width; horizontalAlignment: Text.AlignHCenter; text: "Plug in a device with USB debugging on"; style: "title" }
+                Words { width: parent.width; horizontalAlignment: Text.AlignHCenter; text: "The builder knows it from then on, even while it is unplugged."; color: Look.text2 }
+                Item { width: 1; height: 10 }
+                Card {
+                    width: parent.width
+                    pad: 6
+                    Setting { live: false; pic: "info"; title: "1. Settings › About phone"; value: "Tap Build number seven times. Developer options are now on." }
+                    Setting { live: false; pic: "settings"; title: "2. Settings › System › Developer options"; value: "Turn on USB debugging." }
+                    Setting { live: false; pic: "share"; title: "3. Plug it into this PC"; value: "Allow USB debugging when the device asks, and tick Always allow from this computer." }
+                }
+                Words {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignHCenter
+                    style: "small"
+                    text: "Some brands need one more switch. On Xiaomi devices, turn on Install via USB in Developer options too."
+                }
+                Item { width: 1; height: 8 }
+                Push { text: "Pair over Wi-Fi"; kind: "soft"; pic: "link"; anchors.horizontalCenter: parent.horizontalCenter; onClicked: pair.open() }
+            }
+        }
+    }
+
+    // ---- Above the cards ----
+    Item {
+        width: parent.width
+        height: 48
+        visible: page.hub.cards.length > 0 && !page.alone
+        Rectangle {   // on a patch of the page's colour, so a peanut never runs through it
+            anchors.fill: count
+            anchors.margins: -6
+            anchors.leftMargin: -10
+            anchors.rightMargin: -10
+            radius: 10
+            color: Look.bg
+            opacity: 0.8
+        }
+        Words { id: count; anchors.verticalCenter: parent.verticalCenter; style: "heading"; wrapMode: Text.NoWrap; text: page.countWords() }
+        Push { id: pairButton; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; text: "Pair over Wi-Fi"; kind: "soft"; pic: "link"; onClicked: pair.open() }
+    }
+
+    Split {
+        visible: page.hub.cards.length > 0
+        share: 0.55
+
+        // ---- The cards (wide) ----
+        Flow {
+            id: grid
+            readonly property int columns: Math.max(1, Math.floor((width + 12) / 300))
+            readonly property real tile: (width - 12 * (columns - 1)) / columns
+            width: parent.width
+            spacing: 12
+            visible: page.wide
+            Repeater {
+                model: page.wide ? page.hub.cards : []
+                Tap {
+                    id: card
+                    required property var modelData
+                    readonly property bool on: page.chosen !== null && page.chosen.serial === modelData.serial
+                    width: grid.tile
+                    implicitHeight: tileWords.implicitHeight + 32
+                    radius: Look.cardRadius
+                    fill: Look.card
+                    edge: on ? Look.accent : Look.cardStroke
+                    enabled: !modelData["new"]
+                    text: modelData.name + ", " + modelData.seen + ", " + modelData.line
+                    onClicked: page.picked = modelData.serial
+                    contentItem: Item {
+                        DevicePicture { id: art; x: 16; y: 16; side: 64; name: card.modelData.picture; away: !card.modelData.connected && !card.modelData["new"] }
+                        Column {
+                            id: tileWords
+                            anchors.left: art.right
+                            anchors.leftMargin: 14
+                            anchors.right: parent.right
+                            anchors.rightMargin: 16
+                            y: 16
+                            spacing: 4
+                            DeviceWords { width: parent.width; card: card.modelData }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---- The list (at the smallest size) ----
+        Card {
+            width: parent.width
+            pad: 6
+            visible: !page.wide && !page.alone
+            Repeater {
+                model: !page.wide && !page.alone ? page.hub.cards : []
+                Setting {
+                    id: row
+                    required property var modelData
+                    implicitHeight: Math.max(76, rowWords.implicitHeight + 20)
+                    text: modelData.name + ", " + modelData.seen + ", " + modelData.line
+                    chevron: !modelData["new"]
+                    live: !modelData["new"]
+                    onChosen: page.picked = modelData.serial
+                    contentItem: Item {
+                        DevicePicture { id: rowArt; x: 8; side: 52; name: row.modelData.picture; away: !row.modelData.connected && !row.modelData["new"]; anchors.verticalCenter: parent.verticalCenter }
+                        Column {
+                            id: rowWords
+                            anchors.left: rowArt.right
+                            anchors.leftMargin: 14
+                            anchors.right: parent.right
+                            anchors.rightMargin: 40
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 3
+                            DeviceWords { width: parent.width; card: row.modelData }
+                        }
+                        Pic { visible: row.chevron; name: "chevron-right"; size: 18; ink: Look.text2; anchors.right: parent.right; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter }
+                    }
+                }
+            }
+        }
+
+        DeviceDetails {
+            visible: page.alone
+            width: parent.width
+            card: page.alone ? page.chosen : null
+            back: true
+            onBackWanted: page.picked = ""
+            onRenameWanted: rename.ask()
+            onForgetWanted: forget.ask()
+            onPairWanted: pair.open()
+        }
+
+        side: [
+            DeviceDetails {
+                visible: page.wide && page.chosen !== null
+                width: parent.width
+                card: page.wide ? page.chosen : null
+                onRenameWanted: rename.ask()
+                onForgetWanted: forget.ask()
+                onPairWanted: pair.open()
+            }
+        ]
+    }
+
+    function countWords() {
+        const on = hub.cards.filter(c => c.connected).length, all = hub.cards.length
+        return (on === 1 ? "1 device connected" : on + " devices connected") + (all > on ? ", " + (all - on) + " away" : "")
+    }
+
+    // ---- Rename ----
+    Popup {
+        id: rename
+        property var card: null
+        function ask() { card = page.chosen; name.text = card.name; open() }
+        anchors.centerIn: Overlay.overlay
+        width: 440
+        padding: 24
+        modal: true
+        Overlay.modal: Rectangle { color: "#8C000000" }
+        background: Rectangle { radius: 24; color: Look.card; border.color: Look.cardStroke; border.width: 1 }
+        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Look.enter } }
+        contentItem: Column {
+            spacing: 12
+            Words { width: parent.width; text: "Rename the device"; style: "heading" }
+            Field { id: name; width: parent.width; label: "Name"; onAccepted: done.clicked() }
+            Row {
+                topPadding: 6
+                spacing: 10
+                anchors.right: parent.right
+                Push { text: "Cancel"; kind: "soft"; onClicked: rename.close() }
+                Push { id: done; text: "Rename"; kind: "primary"; enabled: name.text.trim() !== ""; onClicked: { page.hub.rename(rename.card.serial, name.text); rename.close() } }
+            }
+        }
+        onOpened: { name.forceActiveFocus(); name.selectAll() }
+    }
+
+    // ---- Forget ----
+    Popup {
+        id: forget
+        property var card: null
+        function ask() { card = page.chosen; open() }
+        anchors.centerIn: Overlay.overlay
+        width: 460
+        padding: 24
+        modal: true
+        Overlay.modal: Rectangle { color: "#8C000000" }
+        background: Rectangle { radius: 24; color: Look.card; border.color: Look.cardStroke; border.width: 1 }
+        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Look.enter } }
+        contentItem: Column {
+            spacing: 10
+            Words { width: parent.width; text: "Forget " + (forget.card ? forget.card.name : "") + "?"; style: "heading" }
+            Words { width: parent.width; color: Look.text2; text: "This PC no longer remembers it, its name or what was on it. Nothing on the device changes. Plug it in again and it is a new device." }
+            Row {
+                topPadding: 10
+                spacing: 10
+                anchors.right: parent.right
+                Push { id: keep; text: "Cancel"; kind: "soft"; onClicked: forget.close() }
+                Push { text: "Forget"; kind: "danger"; onClicked: { page.hub.forget(forget.card.serial); page.picked = ""; forget.close() } }
+            }
+        }
+        onOpened: keep.forceActiveFocus()
+    }
+
+    // ---- Pair over Wi-Fi ----
+    Popup {
+        id: pair
+        anchors.centerIn: Overlay.overlay
+        width: 500
+        padding: 24
+        modal: true
+        Overlay.modal: Rectangle { color: "#8C000000" }
+        background: Rectangle { radius: 24; color: Look.card; border.color: Look.cardStroke; border.width: 1 }
+        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Look.enter } }
+        contentItem: Column {
+            spacing: 10
+            Words { width: parent.width; text: "Pair over Wi-Fi"; style: "heading" }
+            Words {
+                width: parent.width
+                color: Look.text2
+                text: "On the device (Android 11 and later), open Developer options › Wireless debugging and turn it on. Tap Pair device with pairing code, then type what it shows. The device and this PC need the same Wi-Fi."
+            }
+            Field { id: code; width: parent.width; label: "Wi-Fi pairing code"; hint: "Six digits"; inputMethodHints: Qt.ImhDigitsOnly; maximumLength: 6 }
+            Field { id: address; width: parent.width; label: "IP address and port"; hint: "For example 192.168.1.20:37123"; onAccepted: go.clicked() }
+            Words {
+                width: parent.width
+                style: "small"
+                text: "Android turns Wireless debugging off when it restarts or changes networks. Turn it on again and the device comes back by itself. The cable always works."
+            }
+            Row {
+                topPadding: 6
+                spacing: 10
+                anchors.right: parent.right
+                Push { text: "Cancel"; kind: "soft"; onClicked: pair.close() }
+                Push {
+                    id: go
+                    text: page.hub.busy === "pair" ? "Pairing" : "Pair"
+                    kind: "primary"
+                    enabled: page.hub.busy === "" && code.text.length === 6 && address.text.indexOf(":") > 0
+                    onClicked: page.hub.pair(code.text, address.text)
+                }
+            }
+        }
+        onOpened: { code.text = ""; address.text = ""; code.forceActiveFocus() }
+        Connections {
+            target: page.hub
+            function onPaired(ok) { if (ok) pair.close() }
+        }
+    }
+}

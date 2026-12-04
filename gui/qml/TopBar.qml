@@ -55,7 +55,7 @@ Rectangle {
         anchors.leftMargin: 40
         height: parent.height
         Repeater {
-            model: [["build", "Build"], ["library", "Library"], ["games", "Games"], ["tools", "Tools"], ["settings", "Settings"]]
+            model: [["build", "Build"], ["library", "Library"], ["devices", "Devices"], ["games", "Games"], ["tools", "Tools"], ["settings", "Settings"]]
             Tap {
                 id: tab
                 required property var modelData

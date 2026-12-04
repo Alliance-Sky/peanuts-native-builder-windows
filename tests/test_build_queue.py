@@ -61,7 +61,7 @@ class QueueTests(unittest.TestCase):
         cls.data = cls.repo / "data"
         patches = [
             mock.patch.object(core, "CONFIG_PATH", cls.repo / "prefs.json"),
-            mock.patch.dict(os.environ, {"PEANUTS_BUILDER_DATA": str(cls.data)}),
+            mock.patch.dict(os.environ, {"ANDROID_ADB_SERVER_PORT": "1", "PEANUTS_BUILDER_DATA": str(cls.data)}),
             mock.patch.object(builder_app, "run_quiet", side_effect=cls.fake_tool),
             mock.patch.object(core, "importer_path", return_value=cls.repo / "nximport_cli.exe"),
         ]
