@@ -5,7 +5,6 @@ from __future__ import annotations
 import ctypes
 import os
 import queue
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -21,6 +20,7 @@ from PySide6.QtQml import QQmlApplicationEngine, qmlRegisterType
 from PySide6.QtQuick import QQuickImageProvider, QQuickPaintedItem, QQuickWindow
 from PySide6.QtSvg import QSvgRenderer
 
+import adb
 import build_queue
 import peanuts_gui_win as core
 import selfupdate
@@ -33,7 +33,7 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 PROJECT_URL = f"https://github.com/{core.UPSTREAM_REPO}"
 LINKS = {"releases": core.RELEASES_URL, "project": PROJECT_URL}
 OPTIONS = {"update": "", "anyVersion": False, "forceNup": False, "noShaders": False, "dryRun": False, "push": False, "serial": ""}
-PREFS = {"theme": "System", "motion": "System", "keys": "", "output": "", "jobs": "", "window": ""}
+PREFS = {"theme": "System", "motion": "System", "keys": "", "output": "", "jobs": "", "window": "", "onConnect": "Show what it needs"}
 
 
 def local_paths(urls) -> list[str]:
@@ -425,6 +425,9 @@ class Backend(QObject):
 
         self._library = library.Library(self)
         self._updates = selfupdate.Updates(self)
+        import devices
+
+        self._hub = devices.Hub(self)  # it follows the adb server once run() starts it
 
     # -- what QML reads --
 
@@ -443,6 +446,7 @@ class Backend(QObject):
     library = Property(QObject, lambda self: self._library, constant=True)
     storage = Property(QObject, lambda self: self._storage, constant=True)
     updates = Property(QObject, lambda self: self._updates, constant=True)
+    hub = Property(QObject, lambda self: self._hub, constant=True)
 
     def _read_progress(self) -> dict:
         seconds = int(time.monotonic() - self._started) if self._started else 0
@@ -1006,10 +1010,11 @@ class Backend(QObject):
         def work() -> list[dict]:
             env = core.tool_env(self.repo_dir)
             importer = core.importer_path()
-            adb = shutil.which("adb", path=env.get("PATH"))
+            server = adb.running()
             rows = [
                 {"name": "Game importer", "ok": bool(importer), "detail": str(importer or "missing")},
-                {"name": "Phone connection (adb)", "ok": bool(adb), "detail": adb or "not found, only needed to copy to the phone"},
+                {"name": "Phone connection (adb)", "ok": server, "detail": f"An adb server answers on port {adb.port()}" if server
+                 else "No adb server answers. The builder starts its own when it looks for devices"},
             ]
             script = self.repo_dir / "scripts" / "bananative_env.py"
             if not script.is_file():
@@ -1026,23 +1031,15 @@ class Backend(QObject):
 
     @Slot()
     def findDevices(self) -> None:
+        """Look again: the hub follows the adb server by itself; this asks it once more, the same as a change would."""
         if self._devices["state"] == "looking":
             return
         self._set("devices", {**self._devices, "state": "looking"})
-
-        def then(got) -> None:
-            found = [] if isinstance(got, Exception) else got
-            if self._options["serial"] and self._options["serial"] not in [d["serial"] for d in found]:
-                self.setOption("serial", "")
-            self._set("devices", {"state": "done", "list": found})
-
-        self._work(self._find_phones, then)
+        self._work(self._find_phones, lambda got: self._hub.seen([] if isinstance(got, Exception) else got, gone=isinstance(got, Exception)))
 
     def _find_phones(self) -> list[dict]:
-        """On a thread: the phones adb sees."""
-        env = core.tool_env(self.repo_dir)
-        adb = shutil.which("adb", path=env.get("PATH"))
-        return core.parse_adb_devices(run_quiet([adb, "devices", "-l"], env=env, timeout=20).stdout) if adb else []
+        """On a thread: the devices the adb server sees (serial, name, ready, state)."""
+        return adb.devices()
 
 
 def end_process(job: subprocess.Popen) -> None:
@@ -1128,9 +1125,12 @@ def run() -> int:
     backend._updates.leave.connect(window.close)
     backend._updates.startup()
     backend.finished.connect(lambda: window.alert(0))  # the taskbar button lights up when the window is not in front
+    backend.hub.arrived.connect(lambda: window.alert(0))  # never takes the focus
+    backend.hub.start()
     if QGuiApplication.platformName() == "windows":
         backend.upNext.taskbar = build_queue.Taskbar(int(window.winId()))
     code = app.exec()
+    backend.hub.stop()
     del window, engine  # before the backend their bindings read
     backend.close()
     return code

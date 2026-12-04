@@ -446,13 +446,14 @@ def parse_tool_check(text: str) -> list[dict]:
 
 
 def parse_adb_devices(text: str) -> list[dict]:
-    """The devices `adb devices -l` lists: serial, name, ready (False: USB debugging is not allowed yet, or it is offline)."""
+    """The devices `adb devices -l` lists: serial, name, ready (False: USB debugging is not allowed yet, or it is offline) and
+    adb's state (device, unauthorized, offline, ...)."""
     found = []
     for line in text.splitlines():
         f = line.split()
         if len(f) >= 2 and not line.startswith(("List of", "*")):
             model = next((w[6:].replace("_", " ") for w in f if w.startswith("model:")), f[0])
-            found.append({"serial": f[0], "name": model, "ready": f[1] == "device"})
+            found.append({"serial": f[0], "name": model, "ready": f[1] == "device", "state": f[1]})
     return found
 
 

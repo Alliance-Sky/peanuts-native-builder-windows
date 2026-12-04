@@ -77,6 +77,7 @@ Window {
             onBuildWanted: window.page = "build"
             onFilesWanted: { window.page = "build"; files.open() }
         }
+        DevicesPage { id: devicesPage; objectName: "devices"; anchors.fill: parent; shown: window.page === "devices" }
         GamesPage { anchors.fill: parent; shown: window.page === "games" }
         ToolsPage { anchors.fill: parent; shown: window.page === "tools"; onLibraryWanted: window.page = "library" }
         SettingsPage {
@@ -136,6 +137,9 @@ Window {
         function onToast(text) { noteText.text = text; note.opacity = 1; noteTimer.restart() }
         function onFinished() { if (backend.state === "done" || backend.state === "failed") note.opacity = 0 }
     }
+
+    // ---- A device came ----
+    DevicePanel { onShowWanted: serial => { window.page = "devices"; devicesPage.show(serial) } }
 
     // ---- Closing over a build ----
     Popup {
