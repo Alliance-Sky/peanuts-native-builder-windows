@@ -22,6 +22,7 @@ from PySide6.QtQuick import QQuickImageProvider, QQuickPaintedItem, QQuickWindow
 from PySide6.QtSvg import QSvgRenderer
 
 import peanuts_gui_win as core
+import selfupdate
 
 QML = Path(__file__).resolve().parent / "qml"
 WINDOWS = sys.platform == "win32"
@@ -408,6 +409,7 @@ class Backend(QObject):
         hints.colorSchemeChanged.connect(self.lookChanged)
         self._apply_theme()
         self._load_profiles()
+        self._updates = selfupdate.Updates(self)
 
     # -- what QML reads --
 
@@ -422,6 +424,7 @@ class Backend(QObject):
     devices = Property("QVariantMap", lambda self: self._devices, notify=devicesChanged)
     busy = Property(str, lambda self: self._busy, notify=busyChanged)  # "": nothing runs; export, check
     log = Property(QObject, lambda self: self._log, constant=True)
+    updates = Property(QObject, lambda self: self._updates, constant=True)
 
     def _read_progress(self) -> dict:
         seconds = int(time.monotonic() - self._started) if self._started else 0
@@ -1043,6 +1046,8 @@ def run() -> int:
 
     title_bar()
     window.colorChanged.connect(title_bar)
+    backend._updates.leave.connect(window.close)
+    backend._updates.startup()
     backend.finished.connect(lambda: window.alert(0))  # the taskbar button lights up when the window is not in front
     code = app.exec()
     del window, engine  # before the backend their bindings read

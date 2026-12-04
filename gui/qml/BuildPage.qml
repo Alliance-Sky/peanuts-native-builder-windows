@@ -23,6 +23,8 @@ AppPage {
 
     Shortcut { sequences: ["Ctrl+B"]; enabled: page.shown && page.at === "ready" && page.buildable && !page.checking; onActivated: backend.build() }
 
+    UpdateNotice { id: updateNotice; width: parent.width }
+
     Split {
         id: split
         share: 0.62
@@ -39,7 +41,8 @@ AppPage {
                 width: parent.width
                 // the whole height of the page: the place to drop a game is as large as it can be
                 height: Math.max(welcome.implicitHeight, (split.wide ? split.rightHeight : 0) - 2 * drop.pad,
-                                 page.height - 80 - 2 * drop.pad - (problem.visible ? problem.height + 12 : 0))
+                                 page.height - 80 - 2 * drop.pad - (problem.visible ? problem.height + 12 : 0)
+                                 - (updateNotice.visible ? updateNotice.height + 12 : 0))
 
                 Column {
                     id: welcome

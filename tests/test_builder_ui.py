@@ -56,6 +56,7 @@ class WindowTests(unittest.TestCase):
         )
         patches = [
             mock.patch.object(core, "CONFIG_PATH", cls.repo / "prefs.json"),
+            mock.patch.dict(os.environ, {"PEANUTS_BUILDER_DATA": str(cls.repo / "data")}),
             mock.patch.object(builder_app, "run_quiet", side_effect=AssertionError("no tool runs here")),
         ]
         for p in patches:
@@ -136,6 +137,15 @@ class WindowTests(unittest.TestCase):
                 window.grabWindow()
             for state in ("empty", "reading", "ready", "building", "done", "failed"):
                 self.backend._set("state", state)
+                window.grabWindow()
+            up = self.backend.updates
+            up._release = {"builder": "9.0.1", "peanuts": "0.1.12", "upstream": "abd711af", "files": {}}
+            for state, message in (("ready", ""), ("waiting", ""), ("downloading", ""), ("unpacking", ""), ("failed", "It did not work."), ("", "")):
+                up._done, up._total = 12 << 20, 210 << 20
+                up._set(state, message)
+                window.setProperty("page", "settings")
+                window.grabWindow()
+                window.setProperty("page", "build")
                 window.grabWindow()
             for page in ("games", "tools", "settings", "build"):
                 if page != "tools":  # opening it runs the tool check
