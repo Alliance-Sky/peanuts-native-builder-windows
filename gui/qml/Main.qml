@@ -9,6 +9,7 @@ Window {
 
     property string page: "build"
     readonly property bool building: backend.state === "building"
+    readonly property int waiting: backend.upNext.waiting
     property size normal: Qt.size(width, height)   // the size it has when it is not maximized, kept for the next start
 
     // the last size is taken once at the start, never bound: the window keeps the size it is given while it is open
@@ -33,7 +34,7 @@ Window {
     onHeightChanged: if (visibility === Window.Windowed) normal = Qt.size(width, height)
 
     onClosing: close => {
-        if (building) {
+        if (building || backend.upNext.isRunning) {
             close.accepted = false
             leave.open()
             return
@@ -82,7 +83,6 @@ Window {
     DropArea {
         id: drop
         anchors.fill: parent
-        enabled: !window.building
         keys: ["text/uri-list"]
         onDropped: event => {
             window.page = "build"
@@ -141,8 +141,17 @@ Window {
         enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Look.enter } }
         contentItem: Column {
             spacing: 10
-            Words { text: "Stop the build and close?"; style: "heading" }
-            Words { width: parent.width; text: "Finished parts are kept. The next build goes on from there."; style: "body"; color: Look.text2 }
+            Words {
+                width: parent.width
+                style: "heading"
+                text: window.waiting > 0 ? "A build runs and " + (window.waiting === 1 ? "1 game waits" : window.waiting + " games wait") + ". Stop and close?" : "Stop the build and close?"
+            }
+            Words {
+                width: parent.width
+                style: "body"
+                color: Look.text2
+                text: "Finished parts are kept. The next build goes on from there." + (window.waiting > 0 ? " The games that wait are still on the list next time." : "")
+            }
             Row {
                 topPadding: 10
                 spacing: 10
@@ -167,5 +176,5 @@ Window {
     FolderDialog { id: output; title: "Choose where the game file and its pack are saved"; onAccepted: backend.chooseOutput(selectedFolder) }
     FolderDialog { id: exportTo; title: "Choose a folder on the phone, an SD card or this PC"; onAccepted: backend.exportTo(selectedFolder) }
 
-    Shortcut { sequences: [StandardKey.Open]; enabled: !window.building; onActivated: { window.page = "build"; files.open() } }
+    Shortcut { sequences: [StandardKey.Open]; onActivated: { window.page = "build"; files.open() } }
 }

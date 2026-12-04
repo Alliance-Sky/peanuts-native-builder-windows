@@ -12,6 +12,7 @@ AppPage {
     readonly property bool checking: backend.busy === "check"
     readonly property bool forced: backend.options.anyVersion
     readonly property bool buildable: game.support === "ready" || game.support === "version" && forced
+    readonly property bool queueing: backend.upNext.waiting > 0   // games wait: a new one goes on the list
 
     signal filesWanted()
     signal folderWanted()
@@ -21,7 +22,7 @@ AppPage {
 
     onAtChanged: flick.contentY = 0
 
-    Shortcut { sequences: ["Ctrl+B"]; enabled: page.shown && page.at === "ready" && page.buildable && !page.checking; onActivated: backend.build() }
+    Shortcut { sequences: ["Ctrl+B"]; enabled: page.shown && page.at === "ready" && page.buildable && !page.checking && !page.queueing; onActivated: backend.build() }
 
     Split {
         id: split
@@ -39,7 +40,7 @@ AppPage {
                 width: parent.width
                 // the whole height of the page: the place to drop a game is as large as it can be
                 height: Math.max(welcome.implicitHeight, (split.wide ? split.rightHeight : 0) - 2 * drop.pad,
-                                 page.height - 80 - 2 * drop.pad - (problem.visible ? problem.height + 12 : 0))
+                                 page.height - 80 - 2 * drop.pad - (problem.visible ? problem.height + 12 : 0) - (upNext.visible ? upNext.height + 12 : 0))
 
                 Column {
                     id: welcome
@@ -180,9 +181,17 @@ AppPage {
                             pic: "build"
                             big: true
                             implicitWidth: 160
-                            visible: page.buildable
+                            visible: page.buildable && !page.queueing
                             tip: "Ctrl+B"
                             onClicked: backend.build()
+                        }
+                        Push {
+                            visible: page.buildable
+                            text: "Add to queue"
+                            kind: page.queueing ? "primary" : "tonal"
+                            pic: "add"
+                            big: true
+                            onClicked: backend.upNext.addCurrent()
                         }
                         Push { visible: page.game.support === "version" && !page.forced; text: "Build anyway"; big: true; pic: "build"; onClicked: backend.setOption("anyVersion", true) }
                         Push {
@@ -220,7 +229,13 @@ AppPage {
                             Words { style: "small"; text: backend.progress.count || "" }
                             Words { anchors.right: parent.right; style: "small"; text: backend.progress.elapsed || "" }
                         }
-                        Push { text: "Stop"; kind: "danger"; pic: "stop"; enabled: !backend.progress.stopping; onClicked: backend.stop() }
+                        Push {
+                            text: "Stop"
+                            kind: "danger"
+                            pic: "stop"
+                            enabled: !backend.progress.stopping
+                            onClicked: backend.upNext.isRunning && backend.upNext.waiting > 0 ? stopChoice.open() : backend.stop()
+                        }
                     }
 
                     // Done
@@ -307,6 +322,7 @@ AppPage {
             bad: backend.profiles.state === "failed"
             Push { visible: backend.profiles.state === "release"; text: "Open releases"; kind: "soft"; pic: "external"; onClicked: backend.open("releases") }
         }
+        UpNext { id: upNext; width: parent.width }
         LogCard { id: log; width: parent.width; visible: backend.log.count > 0 }
 
         side: [
@@ -515,6 +531,37 @@ AppPage {
                 Setting { live: false; pic: "share"; title: "Take it to the device"; value: "Export it, or copy it over USB. Peanuts Native finds it by itself." }
             }
         ]
+    }
+
+    // ---- Stop one game or the whole list ----
+    Popup {
+        id: stopChoice
+        anchors.centerIn: Overlay.overlay
+        width: 440
+        padding: 24
+        modal: true
+        Overlay.modal: Rectangle { color: "#8C000000" }
+        background: Rectangle { radius: 24; color: Look.card; border.color: Look.cardStroke; border.width: 1 }
+        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Look.enter } }
+        contentItem: Column {
+            spacing: 10
+            Words { text: "Stop what?"; style: "heading" }
+            Words {
+                width: parent.width
+                style: "body"
+                color: Look.text2
+                text: (backend.upNext.waiting === 1 ? "1 more game waits" : backend.upNext.waiting + " more games wait") + ". Finished parts are kept."
+            }
+            Flow {
+                width: parent.width
+                topPadding: 10
+                spacing: 10
+                Push { id: stopOne; text: "Stop this game"; kind: "danger"; onClicked: { stopChoice.close(); backend.stop() } }
+                Push { text: "Stop this game and the rest of the list"; kind: "danger"; onClicked: { stopChoice.close(); backend.upNext.stopAll() } }
+                Push { text: "Keep building"; kind: "soft"; onClicked: stopChoice.close() }
+            }
+        }
+        onOpened: stopOne.forceActiveFocus()
     }
 
     // ---- Words ----

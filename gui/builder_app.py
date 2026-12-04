@@ -21,6 +21,7 @@ from PySide6.QtQml import QQmlApplicationEngine, qmlRegisterType
 from PySide6.QtQuick import QQuickImageProvider, QQuickPaintedItem, QQuickWindow
 from PySide6.QtSvg import QSvgRenderer
 
+import build_queue
 import peanuts_gui_win as core
 
 QML = Path(__file__).resolve().parent / "qml"
@@ -30,10 +31,6 @@ PROJECT_URL = f"https://github.com/{core.UPSTREAM_REPO}"
 LINKS = {"releases": core.RELEASES_URL, "project": PROJECT_URL}
 OPTIONS = {"update": "", "anyVersion": False, "forceNup": False, "noShaders": False, "dryRun": False, "push": False, "serial": ""}
 PREFS = {"theme": "System", "motion": "System", "keys": "", "output": "", "jobs": "", "window": ""}
-
-
-def gigabytes(n: int) -> str:
-    return f"{n / 1073741824:.1f} GB"
 
 
 def local_paths(urls) -> list[str]:
@@ -110,17 +107,20 @@ class Covers(QQuickImageProvider):
     def __init__(self) -> None:
         super().__init__(QQuickImageProvider.ImageType.Image)
         self.picture = QImage()
+        self.queued: dict[str, QImage] = {}
 
     def requestImage(self, ident: str, size: QSize, requested: QSize) -> QImage:
         side = max(1, requested.width())
         out = QImage(side, side, QImage.Format.Format_ARGB32_Premultiplied)
         out.fill(Qt.GlobalColor.transparent)
-        if self.picture.isNull():
+        key = ident.split("/")[0]
+        picture = self.queued.get(key[1:], QImage()) if key.startswith("q") else self.picture  # q<id>: a row of the list
+        if picture.isNull():
             return out
         radius = side * int(ident.split("/")[1]) / 1000
         path = QPainterPath()
         path.addRoundedRect(QRectF(0, 0, side, side), radius, radius)
-        scaled = self.picture.scaled(
+        scaled = picture.scaled(
             side, side, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation
         )
         p = QPainter(out)
@@ -400,6 +400,7 @@ class Backend(QObject):
         self._steps: list[str] = []
         self._started = 0.0
         self._importing = ""  # the .nup an import writes now
+        self._built: dict = {}  # what the running build makes: its entry id, game, files and options
 
         self._call.connect(self._run_call, Qt.ConnectionType.QueuedConnection)
         self._drain = QTimer(self, interval=80, timeout=self._drain_lines)
@@ -408,6 +409,8 @@ class Backend(QObject):
         hints.colorSchemeChanged.connect(self.lookChanged)
         self._apply_theme()
         self._load_profiles()
+        self._queue = build_queue.BuildQueue(self)
+        self.covers.queued = self._queue.pictures
 
     # -- what QML reads --
 
@@ -422,6 +425,7 @@ class Backend(QObject):
     devices = Property("QVariantMap", lambda self: self._devices, notify=devicesChanged)
     busy = Property(str, lambda self: self._busy, notify=busyChanged)  # "": nothing runs; export, check
     log = Property(QObject, lambda self: self._log, constant=True)
+    upNext = Property(QObject, lambda self: self._queue, constant=True)
 
     def _read_progress(self) -> dict:
         seconds = int(time.monotonic() - self._started) if self._started else 0
@@ -539,7 +543,10 @@ class Backend(QObject):
             self.setPref("keys", keys[0])
             self.toast.emit("prod.keys chosen")
         paths = [p for p in paths if p not in keys]
-        if not paths or self._state in ("building", "reading") or self._busy:
+        if paths and (self._state in ("building", "reading") or self._queue.running):
+            self._queue.read(paths)  # on the list: the build that runs goes on
+            return
+        if not paths or self._busy:
             return
         # More files for the game that is shown (its update, its DLC) join it, unless it is finished
         add = self._state == "ready" and self._game.get("kind") == "files" and all(core.collect_import_files([p]) for p in paths)
@@ -573,6 +580,11 @@ class Backend(QObject):
                 self._set("problem", {"title": title, "advice": advice, "keys": bool(got.get("needKeys"))})
                 self._set("state", "empty")
                 return
+            if got.get("games"):  # files of several games: one entry each
+                self._queue.add_found(got, inputs, dict(self._options))
+                self.clearGame()
+                return
+            got.pop("inputs", None)
             picture = got.pop("picture", None)
             self.covers.picture = picture or QImage()
             self._cover_number += 1
@@ -584,35 +596,44 @@ class Backend(QObject):
         self._work(lambda: self._inspect(inputs, keys), then)
 
     def _inspect(self, inputs: list[str], keys: str) -> dict:
-        """On a thread: what the chosen files are. {"problem": (what happened, what to do)} when they cannot be built."""
-        first = Path(inputs[0])
-        if len(inputs) == 1 and first.is_file() and first.suffix.lower() == ".nup":
-            return self._inspect_nup(first)
-        if len(inputs) == 1 and first.is_dir() and ((first / "base" / "exefs").is_dir() or (first / "exefs").is_dir()):
-            return self._inspect_dump(first)
-        files = core.collect_import_files(inputs)
-        if not files:
+        """On a thread: what the chosen files are. {"problem": (what happened, what to do)} when they cannot be built;
+        {"games": [...]} when they hold several games, each with its own "inputs"."""
+        nups, dumps, files = build_queue.sort_inputs(inputs)
+        games = [{**self._inspect_nup(Path(p)), "inputs": [p]} for p in nups]
+        games += [{**self._inspect_dump(Path(p)), "inputs": [p]} for p in dumps]
+        if files:
+            games += self._inspect_files(files, keys)
+        if not games:
             return {"problem": ("No game files there", "Add .nsp, .xci, .nsz or .xcz files, a .nup, or a dump folder with exefs or base/exefs.")}
+        return games[0] if len(games) == 1 else {"games": games}
+
+    def _inspect_files(self, files: list[str], keys: str) -> list[dict]:
+        """One game for each base game in the files, with its updates and DLC."""
+        stuck = {"name": Path(files[0]).name, "inputs": files}
         importer = core.importer_path()
         if not importer:
-            return {"problem": ("The importer is missing", "Extract the full archive again, or install the latest release.")}
+            return [{**stuck, "problem": ("The importer is missing", "Extract the full archive again, or install the latest release.")}]
         if not keys:
-            return {"problem": ("prod.keys is missing", "Choose your own prod.keys, the files are read right after."), "needKeys": True}
+            return [{**stuck, "problem": ("prod.keys is missing", "Choose your own prod.keys, the files are read right after."), "needKeys": True}]
         probe = run_quiet([str(importer), "--keys", keys, "probe", *files])
         titles = core.parse_probe(probe.stdout)
         if not titles:
-            return {"problem": core.explain_problem(["probe failed"]), "needKeys": True}
-        game = core.describe_game(self.repo_dir, titles)
-        if game["problem"]:
-            return {"problem": core.explain_problem(["no base game" if game["problem"] == "base" else "several games"])}
-        return {**game, "kind": "files", "files": len(files), "picture": self._read_cover(importer, keys, game)}
+            return [{**stuck, "problem": core.explain_problem(["probe failed"]), "needKeys": True}]
+        games = []
+        for group, own in build_queue.group_titles(titles, files):
+            game = core.describe_game(self.repo_dir, group)
+            if game["problem"]:
+                games.append({"name": Path(own[0]).name, "inputs": own, "problem": core.explain_problem(["no base game"])})
+            else:
+                games.append({**game, "kind": "files", "files": len(own), "inputs": own, **self._read_cover(importer, keys, game)})
+        return games
 
-    def _read_cover(self, importer: Path, keys: str, game: dict) -> QImage | None:
+    def _read_cover(self, importer: Path, keys: str, game: dict) -> dict:
         out = Path(self._cover_dir.name) / f"{game['app']}.png"
         if not out.is_file():
             run_quiet([str(importer), "--keys", keys, "icon", game["baseFile"], game["app"], str(out)])
         picture = QImage(str(out))
-        return None if picture.isNull() else picture
+        return {"picture": None, "pictureFile": ""} if picture.isNull() else {"picture": picture, "pictureFile": str(out)}
 
     def _inspect_nup(self, nup: Path) -> dict:
         tags = core.RE_TAG.findall(nup.stem)
@@ -623,7 +644,7 @@ class Backend(QObject):
         return {
             "problem": "", "kind": "nup", "number": number, "app": app, "name": core.clean_game_folder_name(nup), "publisher": "",
             "version": builds.get(number, f"v{number}" if number else ""), "updates": [], "dlc": 0, "size": nup.stat().st_size,
-            "picture": None if picture.isNull() else picture,
+            "picture": None if picture.isNull() else picture, "pictureFile": "" if picture.isNull() else str(nup.with_suffix(".png")),
             **(core.support(self.repo_dir, app, number) if app else {"support": "ready", "supported": ""}),
         }
 
@@ -642,23 +663,14 @@ class Backend(QObject):
 
     def _refresh_space(self) -> None:
         """What the import writes against what is free where it writes (only a game from its files is imported)."""
-        if self._game.get("kind") != "files":
-            return
-        target = self._prefs["output"] or str(Path(self._game["baseFile"]).parent)
-        need = self._game["size"] + self._game["unpack"]
-        try:
-            free = shutil.disk_usage(target).free
-        except OSError:
-            free = None
-        self._set("game", {
-            **self._game, "need": gigabytes(need), "free": gigabytes(free) if free is not None else "",
-            "tight": free is not None and free < need,
-        })
+        if self._game.get("kind") == "files":
+            self._set("game", {**self._game, **build_queue.space(self._game, self._prefs["output"])})
 
     # -- building --
 
     @Slot()
-    def build(self) -> None:
+    def build(self, entry: str = "") -> None:
+        """Builds the game on the Build page; entry: the list's entry it is (the list calls it so)."""
         if not self._inputs or self._job or self._state in ("building", "reading"):
             return
         o = self._options
@@ -678,6 +690,8 @@ class Backend(QObject):
             except OSError:
                 self.toast.emit("The folder to save to cannot be made. Choose another one in Files")
                 return
+        self._built = {"id": entry or build_queue.new_id(), "game": dict(self._game), "inputs": list(self._inputs), "options": dict(o)}
+        self._queue.open_log(self._built["id"], subprocess.list2cmdline(cmd))
         self._steps = core.build_steps(self._game.get("kind") == "files", o["noShaders"], o["push"])
         self._importing = ""
         self._log.clear()
@@ -716,6 +730,7 @@ class Backend(QObject):
     def _build_line(self, line: str) -> None:
         hint = core.parse_progress_line(line)
         kind = hint["kind"] if hint else ""
+        self._queue.log_line(line)
         self._log.add(line, hint["step"] if kind == "progress" else "")
         if kind == "progress":
             self._show_step(hint["step"], hint["done"], hint["total"])
@@ -733,19 +748,20 @@ class Backend(QObject):
     def _build_done(self, code: int | None) -> None:
         took = int(time.monotonic() - self._started)
         self._started = 0.0
+        built, o = self._built, self._built["options"]  # the game that was built, whatever the page shows now
         if code == 0:
             self._set("result", {
                 **self._result, "took": f"{took // 60} min {took % 60} s" if took >= 60 else f"{took} s",
-                "dryRun": self._options["dryRun"], "pushed": self._options["push"] and not self._options["dryRun"],
+                "dryRun": o["dryRun"], "pushed": o["push"] and not o["dryRun"],
                 "ready": Path(self._result.get("pack", "")).is_dir() if self._result.get("pack") else False,
             })
             self._set("state", "done")
-            if self._result["ready"] and not self._options["dryRun"]:
-                g = self._game
+            if self._result["ready"] and not o["dryRun"]:
+                g = built["game"]
                 self.packBuilt.emit({
                     "app": g.get("app", ""), "name": g.get("name", ""), "version": g.get("version", ""), "kind": g.get("kind", ""),
-                    "inputs": list(self._inputs), "pack": self._result["pack"], "game": self._result.get("game", ""),
-                    "options": dict(self._options), "took": took, "finished": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                    "inputs": list(built["inputs"]), "pack": self._result["pack"], "game": self._result.get("game", ""),
+                    "options": dict(o), "took": took, "finished": time.strftime("%Y-%m-%dT%H:%M:%S"),
                     "builder": core.builder_version(), "peanuts": self.version,
                 })
         else:
@@ -756,7 +772,8 @@ class Backend(QObject):
             self._log.add("Stopped." if self._stopping else f"Exited with code {code}.")
             self._set("problem", {"title": title, "advice": advice, "stopped": self._stopping})
             self._set("state", "failed")
-        self.finished.emit()
+        if not self._queue.after_build(built["id"], code):
+            self.finished.emit()  # the taskbar button lights up once, when the list is done
 
     def _start(self, cmd: list[str], on_line, on_done) -> None:
         """Runs a tool; its lines and its end come back here in order."""
@@ -817,6 +834,7 @@ class Backend(QObject):
     @Slot()
     def stopNow(self) -> None:
         """The window closes over a running build."""
+        self._queue.closing()
         self._stopping = True
         if isinstance(self._job, subprocess.Popen):
             end_process(self._job)
@@ -950,18 +968,19 @@ class Backend(QObject):
             return
         self._set("devices", {**self._devices, "state": "looking"})
 
-        def work() -> list[dict]:
-            env = core.tool_env(self.repo_dir)
-            adb = shutil.which("adb", path=env.get("PATH"))
-            return core.parse_adb_devices(run_quiet([adb, "devices", "-l"], env=env, timeout=20).stdout) if adb else []
-
         def then(got) -> None:
             found = [] if isinstance(got, Exception) else got
             if self._options["serial"] and self._options["serial"] not in [d["serial"] for d in found]:
                 self.setOption("serial", "")
             self._set("devices", {"state": "done", "list": found})
 
-        self._work(work, then)
+        self._work(self._find_phones, then)
+
+    def _find_phones(self) -> list[dict]:
+        """On a thread: the phones adb sees."""
+        env = core.tool_env(self.repo_dir)
+        adb = shutil.which("adb", path=env.get("PATH"))
+        return core.parse_adb_devices(run_quiet([adb, "devices", "-l"], env=env, timeout=20).stdout) if adb else []
 
 
 def end_process(job: subprocess.Popen) -> None:
@@ -1044,6 +1063,8 @@ def run() -> int:
     title_bar()
     window.colorChanged.connect(title_bar)
     backend.finished.connect(lambda: window.alert(0))  # the taskbar button lights up when the window is not in front
+    if QGuiApplication.platformName() == "windows":
+        backend.upNext.taskbar = build_queue.Taskbar(int(window.winId()))
     code = app.exec()
     del window, engine  # before the backend their bindings read
     backend.close()

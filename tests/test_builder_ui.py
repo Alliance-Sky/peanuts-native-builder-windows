@@ -56,12 +56,15 @@ class WindowTests(unittest.TestCase):
         )
         patches = [
             mock.patch.object(core, "CONFIG_PATH", cls.repo / "prefs.json"),
+            mock.patch.dict(os.environ, {"PEANUTS_BUILDER_DATA": str(cls.repo / "data")}),
             mock.patch.object(builder_app, "run_quiet", side_effect=AssertionError("no tool runs here")),
         ]
         for p in patches:
             p.start()
             cls.addClassCleanup(p.stop)
-        cls.app = builder_app.make_app(["test"])
+        from PySide6.QtGui import QGuiApplication
+
+        cls.app = QGuiApplication.instance() or builder_app.make_app(["test"])
         cls.backend = builder_app.Backend(cls.repo)
         cls.engine = builder_app.make_window(cls.backend)
 
