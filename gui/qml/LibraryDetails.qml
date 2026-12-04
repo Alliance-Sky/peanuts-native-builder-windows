@@ -1,0 +1,122 @@
+// Developed by @davdxpx
+import QtQuick
+
+// One pack of the library: what it is, what made it, where it is, and what can be done with it.
+Column {
+    id: details
+
+    property var pack: null
+    property bool back: false   // its own view at the smallest size: a way back to the list
+    readonly property var p: pack || ({})
+    readonly property bool gone: p.state === "missing"
+    readonly property bool free: backend.library.busy === "" && backend.state !== "building" && backend.busy === ""
+
+    signal backWanted()
+    signal exportWanted()
+    signal removeWanted()
+    signal againWanted()
+
+    spacing: 12
+
+    onPackChanged: if (pack && backend.devices.state === "") backend.findDevices()
+
+    Push { visible: details.back; text: "All packs"; kind: "soft"; pic: "library"; onClicked: details.backWanted() }
+
+    Card {
+        width: parent.width
+        spacing: 14
+        Row {
+            width: parent.width
+            spacing: 18
+            Cover { id: art; width: 96; height: 96; picture: details.p.cover || ""; name: details.p.name || "" }
+            Column {
+                width: parent.width - art.width - 18
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 6
+                Words { width: parent.width; text: details.p.name || ""; style: "name"; Accessible.role: Accessible.Heading }
+                Words { width: parent.width; visible: text !== ""; text: details.p.version ? "Version " + details.p.version : ""; style: "small" }
+                Chip { text: details.p.state === "old" ? "Out of date" : details.gone ? "Missing" : "Ready"; warn: details.p.state !== "ready" }
+            }
+        }
+        Notice {
+            width: parent.width
+            visible: details.p.state === "old" || details.gone
+            bad: details.gone
+            title: details.gone ? "The pack is gone" : details.p.why || ""
+            advice: details.gone ? "It was moved or deleted outside the builder. Build it again, or remove it from the library."
+                                 : "Build it again to bring it up to date."
+        }
+    }
+
+    Card {
+        width: parent.width
+        pad: 6
+        Setting { live: false; pic: "build"; title: "Built with"; value: details.builtWith() }
+        Setting { live: false; pic: "update"; title: "Update and DLC"; value: details.updateWords() }
+        Setting { live: false; pic: "play"; title: "Built"; value: (details.p.when || "Unknown") + (details.p.took ? ", it took " + details.p.took : "") }
+        Setting { live: false; pic: "storage"; title: "Size on disk"; value: details.gone ? "Nothing, the pack is gone" : details.p.size || "Working it out" }
+        Setting { live: false; pic: "folder"; title: "Where it is"; value: (details.p.pack || "").replace(/\\/g, "\\​") }  // a long path breaks at its folders
+        Setting {
+            live: false
+            pic: "share"
+            title: "Phone"
+            value: details.phoneWords()
+            warn: backend.devices.state === "done" && !backend.devices.list.some(d => d.ready)
+            trailing: Row {
+                spacing: 4
+                Choice {
+                    visible: backend.devices.list.length > 1
+                    title: "Phone"
+                    choices: [{ "key": "", "label": "The one connected" }].concat(backend.devices.list.map(d => ({ "key": d.serial, "label": d.name })))
+                    picked: backend.options.serial
+                    onPick: key => backend.setOption("serial", key)
+                }
+                Push { text: "Look again"; kind: "quiet"; implicitHeight: 38; enabled: backend.devices.state !== "looking"; onClicked: backend.findDevices() }
+            }
+        }
+    }
+
+    Flow {
+        width: parent.width
+        spacing: 10
+        Push {
+            text: backend.library.busy === "copy" ? "Copying" : "Copy to the phone"
+            kind: "primary"
+            pic: "share"
+            enabled: details.free && !details.gone && backend.devices.list.some(d => d.ready)
+            onClicked: backend.library.copyToPhone(details.p.id)
+        }
+        Push { text: "Export"; pic: "download"; enabled: details.free && !details.gone; onClicked: details.exportWanted() }
+        Push { text: "Show in folder"; pic: "folder"; onClicked: backend.library.showFolder(details.p.id) }
+        Push {
+            text: "Build again"
+            pic: "build"
+            enabled: backend.state !== "building" && backend.state !== "reading" && backend.busy === ""
+            tip: enabled ? "" : "A build runs. Build it again when that one is done."
+            onClicked: details.againWanted()
+        }
+        Push { text: "Remove"; kind: "danger"; enabled: backend.library.busy === ""; onClicked: details.removeWanted() }
+    }
+
+    function builtWith() {
+        if (p.before)
+            return "Built before the library"
+        const builder = p.builder ? "Peanuts Native Builder " + p.builder : "Peanuts Native Builder"
+        return p.peanuts ? builder + " for Peanuts Native " + p.peanuts : builder
+    }
+    function updateWords() {
+        return (p.version ? "Update " + p.version : "The base game") + ", " + (p.dlc ? p.dlc + " DLC" : "no DLC")
+    }
+    function phoneWords() {
+        const found = backend.devices.list, ready = found.filter(d => d.ready)
+        if (backend.devices.state === "looking")
+            return "Looking for phones"
+        if (ready.length > 0) {
+            const picked = found.find(d => d.serial === backend.options.serial)
+            return picked ? picked.name : ready.length === 1 ? ready[0].name : ready.length + " phones are connected. Pick one."
+        }
+        if (found.length > 0)
+            return "Allow USB debugging on the phone, then look again."
+        return backend.devices.state === "done" ? "No phone found. Turn on USB debugging and plug it in." : ""
+    }
+}
