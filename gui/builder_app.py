@@ -22,6 +22,7 @@ from PySide6.QtQuick import QQuickImageProvider, QQuickPaintedItem, QQuickWindow
 from PySide6.QtSvg import QSvgRenderer
 
 import peanuts_gui_win as core
+import storage
 
 QML = Path(__file__).resolve().parent / "qml"
 WINDOWS = sys.platform == "win32"
@@ -105,22 +106,26 @@ class Art(QQuickImageProvider):
 
 
 class Covers(QQuickImageProvider):
-    """image://cover/<number>/<radius>: the chosen game's picture with round corners (the corners in thousandths of its side)."""
+    """image://cover/<number>/<radius>: the chosen game's picture with round corners (the corners in thousandths of its side);
+    image://cover/<title ID>/<radius>: a picture files names (Tools › Storage)."""
 
     def __init__(self) -> None:
         super().__init__(QQuickImageProvider.ImageType.Image)
         self.picture = QImage()
+        self.files: dict[str, str] = {}
 
     def requestImage(self, ident: str, size: QSize, requested: QSize) -> QImage:
         side = max(1, requested.width())
         out = QImage(side, side, QImage.Format.Format_ARGB32_Premultiplied)
         out.fill(Qt.GlobalColor.transparent)
-        if self.picture.isNull():
+        key = ident.split("/")[0]
+        picture = QImage(self.files[key]) if key in self.files else self.picture
+        if picture.isNull():
             return out
         radius = side * int(ident.split("/")[1]) / 1000
         path = QPainterPath()
         path.addRoundedRect(QRectF(0, 0, side, side), radius, radius)
-        scaled = self.picture.scaled(
+        scaled = picture.scaled(
             side, side, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation
         )
         p = QPainter(out)
@@ -400,6 +405,7 @@ class Backend(QObject):
         self._steps: list[str] = []
         self._started = 0.0
         self._importing = ""  # the .nup an import writes now
+        self._storage = storage.Storage(self)
 
         self._call.connect(self._run_call, Qt.ConnectionType.QueuedConnection)
         self._drain = QTimer(self, interval=80, timeout=self._drain_lines)
@@ -422,6 +428,7 @@ class Backend(QObject):
     devices = Property("QVariantMap", lambda self: self._devices, notify=devicesChanged)
     busy = Property(str, lambda self: self._busy, notify=busyChanged)  # "": nothing runs; export, check
     log = Property(QObject, lambda self: self._log, constant=True)
+    storage = Property(QObject, lambda self: self._storage, constant=True)
 
     def _read_progress(self) -> dict:
         seconds = int(time.monotonic() - self._started) if self._started else 0

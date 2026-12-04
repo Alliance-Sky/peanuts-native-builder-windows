@@ -67,9 +67,10 @@ Window {
             onKeysWanted: keys.open()
             onOutputWanted: output.open()
             onExportWanted: exportTo.open()
+            onStorageWanted: window.page = "tools"
         }
         GamesPage { anchors.fill: parent; shown: window.page === "games" }
-        ToolsPage { anchors.fill: parent; shown: window.page === "tools" }
+        ToolsPage { anchors.fill: parent; shown: window.page === "tools"; onLibraryWanted: window.page = "library" }
         SettingsPage {
             anchors.fill: parent
             shown: window.page === "settings"

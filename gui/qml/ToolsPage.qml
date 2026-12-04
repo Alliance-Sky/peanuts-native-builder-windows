@@ -8,6 +8,8 @@ AppPage {
     readonly property var tools: backend.tools
     readonly property var broken: tools.rows.filter(r => !r.ok && r.name !== "Phone connection (adb)")
 
+    signal libraryWanted()
+
     onShownChanged: if (shown && tools.state === "") backend.checkTools()
 
     Item {
@@ -66,4 +68,5 @@ AppPage {
             }
         }
     }
+    StorageSection { width: parent.width; shown: page.shown; onLibraryWanted: page.libraryWanted() }
 }
