@@ -12,22 +12,24 @@ Part of 1.1. Needs nothing new in the app.
   - If it shows as offline, the builder says "Unplug it and plug it in again".
 - **By Wi-Fi as an extra.** **Pair over Wi-Fi** on a device's card shows a QR code for Android's own scanner (Developer options › Wireless debugging › Pair device with QR code, Android 11 and later). Pairing uses adb's own pairing, the same as `adb pair`.
   - A paired device on the same network connects by itself while Wireless debugging is on.
-  - Many devices turn Wireless debugging off after a restart or on another network. The card then says "Turn on Wireless debugging on the device" rather than looking broken.
+  - Android turns Wireless debugging off at every restart, when Wi-Fi goes off, and when the device moves to another network or to another access point of the same network: its BSSID changes (`AdbService` and `AdbDebuggingManager` in Android 14, on devices with secure adb). Only devices without secure adb keep it on across a restart. The card then says "Turn on Wireless debugging on the device" rather than looking broken. That is why the cable is the main way.
   - For people without developer options, see [later.md](later.md).
 - **One adb server for everyone.** The `adb` program stops an adb server of another version when it starts. A user with Android Studio or scrcpy open would lose their connection. So the builder never runs `adb` itself:
   - It talks to the adb server on 127.0.0.1:5037 over that server's own protocol: `host:track-devices`, `host:transport:<serial>`, `shell,v2:` (for exit codes), `sync:`.
   - It starts its bundled adb server (`adb start-server`) only when nothing answers on that port, and it never stops a server.
   - The 1.0 copy after a build moves to the same client ([transfers.md](transfers.md)).
-- **One device, one card.** The builder knows a device by `ro.serialno` (`getprop`), so the same device over cable and over Wi-Fi is one card. Its name starts as the model (`ro.product.model`) and can be renamed.
+- **One device, one card.** The builder knows a device by `ro.serialno` (`getprop`, readable from adb's shell; checked on an AYN Thor, Android 13), so the same device over cable and over Wi-Fi is one card. Its name starts as the model (`ro.product.model`) and can be renamed.
 
 ## The app on the device
 
-- **Finding the app.** The builder looks for packages named `dev.nxnative.android.*`. Peanuts Native is `dev.nxnative.android.peanuts`; test builds use other names. It keeps the ones that answer the control interface's `status` (Peanuts Native 0.1.10 and later, `peanuts/docs/CONTROL.md` upstream). For each it reads `status.json` › `app`: version, commit, folders, and whether keys and firmware are there.
+- **Finding the app.** The builder looks for packages named `dev.nxnative.android.*`. Peanuts Native is `dev.nxnative.android.peanuts`; test builds use other names. It keeps the ones that answer the control interface's `status` (Peanuts Native 0.1.10 and later, `peanuts/docs/CONTROL.md` upstream). An AYN Thor used for development had three side by side: the release app and two test builds. For each it reads `status.json` › `app`: version, commit, folders, and whether keys and firmware are there.
 - **Older or missing app.** A device whose app is older than 0.1.10, or has none, shows "Update Peanuts Native on the device" or "Peanuts Native is not on this device". Installing from the PC comes in 1.2 ([setup.md](setup.md)).
 - **More than one app.** A device can have several Peanuts Native apps, for example the release app and a test build. Each has its own folder, saves and packs. The card looks after one of them, and **Change app** picks another. Default: the only one, otherwise the release app `dev.nxnative.android.peanuts`.
 - **How commands are sent.**
   - Commands go as `am start -n <package>/dev.peanuts.ctl.Command -e cmd … -e id <token>`. The builder then reads `status.json` until `last_result.id` is its token and `pending` is false, for at most 30 s.
-  - While a game runs, the builder sends no command and only reads the file, because starting even an activity that draws nothing could pause the game.
+  - `status.json` exists only after the first command an app process took. An app that was never sent one, such as a release app that only plays, has none yet. The first contact is therefore a `status` command.
+  - Whether a game runs is checked with `pidof <package>:game`, which works before the app has written any `status.json`, and with `status.json` › `game.running` once it has.
+  - While a game runs, the builder sends no command and only reads files, because starting even an activity that draws nothing could pause the game. The check runs right before every command, not once per visit: a game can come to the front at any moment, for example when another app on the device is reinstalled and the game's screen is the one below it.
 
 ## The panel when a device connects
 

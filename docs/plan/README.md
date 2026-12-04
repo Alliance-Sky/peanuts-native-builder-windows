@@ -8,7 +8,7 @@ Each file in this folder is one spec, and each spec is one pull request unless i
 ## Who does what
 
 - **The PC is the workshop and the archive.** Game files, `prod.keys`, built packs, save backups and the record of every device live here. Building happens here.
-- **A device is a console.** It keeps the `.nup`, the pack and the saves of the games it plays. It needs no `prod.keys`: only the app's own import and build read them, and a pack built on the PC needs neither on the device. The game fonts ship with the app.
+- **A device is a console.** It keeps the `.nup`, the pack and the saves of the games it plays. It needs no `prod.keys`: only the app's own import and build read them, and a pack built on the PC needs neither on the device. The app brings a stand-in for the console's fonts. Two games stop at startup without the firmware's own fonts (Echoes of Wisdom and `01006B601380E000`, `FontGate` upstream); for those the app asks for the firmware itself.
 - **The PC remembers each device while it is unplugged.** It keeps what was on the device, its app and its free space. Work you plan for an unplugged device waits until it is back.
 
 ## The app already has a door for this
@@ -54,25 +54,9 @@ The rules in [../specs/README.md](../specs/README.md#rules-for-every-10-change) 
 
 ## Not planned, and why
 
-- **Copying `prod.keys` to devices:** a device that plays packs built on the PC does not need them. Games only the device can build (see [inventory.md](inventory.md)) are the exception, and there the user adds the keys in the app.
+- **Copying `prod.keys` or firmware to devices:** a device that plays packs built on the PC needs neither, and both live in the app's private storage, which adb cannot write. A device that builds a game itself needs both, and the user adds them in the app once ([inventory.md](inventory.md)).
 - **A window over other apps on the device** (Android's "display over other apps"): it needs a special permission for little gain. A bar inside the app does the job ([on-the-device.md](on-the-device.md)).
 - **A room server on the PC for Peanuts Local:** on a home network the devices already find each other, and a PC in the middle only adds a hop.
 - **Linux and macOS versions of this builder:** this repository is the Windows builder. The Peanuts Native repository has its own launchers for building on Linux and macOS.
 - **Running only at night, or pausing on a laptop's battery:** the task list already runs for as long as it needs. A battery rule is a setting to add when someone asks for it.
 - **Settings suggested from frame-rate logs:** there is no data to base them on yet.
-
-## Check on a device before 1.1 starts
-
-1. `adb shell` can read and write `/sdcard/Android/data/<package>/files` (`ctl/`, `saves/`, `packs/`, `logs/`) on every Android version in use. `CONTROL.md` reads `status.json` there on an AYN Thor; check at least Android 14 to 16 as well.
-2. The device has toybox's `sha256sum`, `cp -a`, `du` and `stat -c`. Time hashing a 2 GB pack on the device.
-3. Whether Wireless debugging is still on after a restart and on another network, on each device.
-4. Whether **Prepare** in the app (`ctl prepare`) builds a pack from a `.nup` without `prod.keys`. This decides whether games only the device can build need keys on the device.
-5. Measure the adb copy speed over USB 2 and USB 3. The time estimates use these numbers.
-
-## Decisions
-
-1. **When a device connects, the PC shows what it needs.** It does not start on its own. People also plug a device in just to charge it, and a surprise 25-minute build or a 10 GB copy at that moment is not wanted. **Bring it up to date without asking** stays a setting for those who want it ([devices.md](devices.md)).
-2. **Game files on a device are only ever moved to the PC.** The PC never deletes them outright. A `.nsp` on the phone may be the only copy, and deleting it cannot be undone. The PC removes such a file only after it holds a copy it has checked ([transfers.md](transfers.md)). If there is no room on the PC, the move stops and says how much is needed. Anyone who wants the file gone anyway can delete it on the device.
-3. **The app additions go to the app's maintainers once 1.1 is released.** 1.1 and 1.2 do not need them. A released 1.1 that already works through the control interface shows what the additions are for, and the proposal can then be made from real use ([app-additions.md](app-additions.md)).
-4. **The PC installs only the official Peanuts Native release of the builder's own version.** Its packs fit that version, and that APK's hash is in the builder's `release.json`. An app signed with another key cannot be updated in place anyway. Developers install their test builds with adb as before ([setup.md](setup.md)).
-5. **The name stays "Peanuts Native Builder" through 1.2.** Renaming touches the installer's AppId (which self-update relies on), the data folder (`%LOCALAPPDATA%\PeanutsNativeBuilder`), the release titles and the repository. It is looked at again once 1.2 is out ([later.md](later.md#a-name-of-its-own)).

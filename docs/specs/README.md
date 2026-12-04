@@ -11,7 +11,7 @@ The builder becomes the central place to build Peanuts Native packs on a Windows
 | [self-update.md](self-update.md) | The builder notices a new version, downloads it, checks it and installs it. |
 | [storage.md](storage.md) | See what the builder's imports, work folders and caches take on disk, and free it with one click. |
 
-Each spec is one pull request. Later (not in 1.0): wireless adb, profile and mod kits like the app, a one-click problem report, a check of the phone before copying, winget, more languages.
+Each spec is one pull request. What comes after 1.0, with devices at the centre, is in [../plan](../plan/README.md). Not planned yet: profile and mod kits like the app, winget, more languages.
 
 ## Rules for every 1.0 change
 

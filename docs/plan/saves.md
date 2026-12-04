@@ -10,6 +10,7 @@ Backup, restore and taking a save to another device are part of 1.2. Continuing 
 - **The default place.** The app keeps a game's save in its own folder: `/sdcard/Android/data/<package>/files/saves/<TITLE ID>`, plus `<TITLE ID>_device` for the device save (`AppStorage.save` upstream). Saves of the app's users are kept inside, one folder per user (`Users.saveDir`).
 - **A save folder picked in the app** (Folders upstream) is somewhere else, and `status.json` does not name it yet. Those games show "Save in a folder you picked: not backed up" until the app reports that folder ([app-additions.md](app-additions.md)).
 - **Each app has its own saves.** The PC looks after the saves of the app the device card follows.
+- **adb reaches them.** adb's shell can read and write the app's folder in `Android/data` (checked on an AYN Thor, Android 13), and games used save folders that were copied there over adb.
 
 ## Backup
 

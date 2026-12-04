@@ -11,7 +11,7 @@ Part of 1.1.
   - the `.nup` and its icon PNG go in the app's game folder (`status.json` › `app.folders.game`, otherwise `/sdcard/Peanut Roms`);
   - the pack goes in `<that folder>/<TITLE ID>-work/android-pack`.
   - Dump folders go as `push-pack.py` sends them: `base/exefs`, `updates/<V>` and `dlc`, without RomFS.
-- **When the app has its own pack.** The app starts its own pack of a game (`files/packs/<TITLE ID>`, see `AppStorage.pack` upstream) before one beside the game. If the app's `pack` row points there, the PC replaces that folder instead. Otherwise the new pack would not be used.
+- **When the app keeps its packs elsewhere.** The app starts its own pack of a game (in its folder, `files/packs/<TITLE ID>`, or in its build folder, `<build folder>/<TITLE ID>/pack`; see `AppStorage.pack` upstream) before one beside the game. The PC therefore replaces the folder the app's `pack` row names. A new pack beside the game would not be used.
 - **Telling the app.** When a device's copies are done, the PC sends the app's `scan`, so a new game shows up in its library.
 
 ## How a copy runs
@@ -29,7 +29,10 @@ Part of 1.1.
 5. **Check.** The size of every file, and the SHA-256 of every file that was sent.
 6. **Swap.** One shell call replaces the target: `rm -rf <target> && mv <target>.tmp <target>`, as in `push-pack.py`. A `.nup` goes to `<name>.nup.tmp` first and is then moved.
 
-- **How files are sent.** Through the adb server's `sync:` service (`SEND` with the file's time, `STAT`, `LIST`), not the `adb` program ([devices.md](devices.md)). The task shows the speed and the time left.
+- **How files are sent.** Through the adb server's `sync:` service (`SEND` with the file's time, `STAT`, `LIST`, `RECV`), not the `adb` program ([devices.md](devices.md)). The task shows the speed and the time left.
+  - Checked on an AYN Thor (Android 13) on a USB 2 link (`high-speed`): a first client with 64 KiB blocks sent 256 MiB at 16 MiB/s and fetched them at 29 MiB/s, with the right SHA-256 and the PC's file time on the device. On the device, `sha256sum` and `cp -a` of the same file ran above 1 GB/s (the file was still in memory; reading flash is slower).
+  - The client must be at least as fast as `adb push` on the same link; the pull request compares the two. Where the device offers adb's `sendrecv_v2` feature, the client uses it, with its larger blocks and compression.
+- **Files the PC writes in the app's folder** belong to `shell` with the group `ext_data_rw`, and the app reads and writes them. Save folders made over adb in a test app's folder were used by its games on an AYN Thor.
 - **A pulled cable.** The task waits for the device to come back and carries on, because step 4 picks up the `.tmp`.
 - **Battery.** A copy of more than 1 GB to a device below 20 % that is not charging asks first.
 
@@ -45,7 +48,7 @@ Part of 1.1.
   2. It checks the SHA-256 on both sides and adds the files to the library.
   3. Only then does it ask "Remove 14.2 GB of game files from the Thor? The PC has a checked copy."
   4. A file whose check fails stays on the device.
-  5. If the PC has no room, the move stops before it begins, with "Needs 14.2 GB more on the PC". The PC never deletes game files it has no checked copy of (decision 2 in [README.md](README.md#decisions)).
+  5. If the PC has no room, the move stops before it begins, with "Needs 14.2 GB more on the PC". The PC never deletes game files it has no checked copy of.
 - **Game files the PC already has.** When the PC has the same file (same name, size and SHA-256), the item says **Remove from the device**, and it asks first.
 
 ## Records

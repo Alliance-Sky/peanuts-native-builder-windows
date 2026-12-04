@@ -7,7 +7,7 @@ Part of 1.1. Only reads; nothing on the device changes.
 
 ## What the PC reads
 
-- **The app's own view.** The PC sends `status` and reads `ctl/status.json` from the app's folder (`/sdcard/Android/data/<package>/files`). The app's library rows give each game's:
+- **The app's own view.** The PC sends `status` (not while a game runs, [devices.md](devices.md)) and reads `ctl/status.json` from the app's folder (`/sdcard/Android/data/<package>/files`). The app's library rows give each game's:
   - `title_id` and `name`;
   - `state`: `ready`, `build`, `building` or `not_in_app`. `ready` means the pack really starts the game; it is the check Play makes, with the app's own tools.
   - `game`: the `.nup`, dump or file;
@@ -15,7 +15,9 @@ Part of 1.1. Only reads; nothing on the device changes.
 
   `app.folders` gives the game folder (`game`, with its free space) and the others. While a game runs, no `status` is sent; the file the app keeps writing is read as it is.
 - **The packs.** For each listed pack, the PC reads `pack.tsv`. The rows it uses are `version`, the `build` rows, `shaders`, `packer` (the Peanuts Native commit that made it) and `made_by`.
-- **What the app does not list.** These come from a search with `find`, at most 4 folders deep, in the game folder and in `/sdcard/Peanut Roms`. The search skips `Android/` and hidden folders and takes less than 10 s. It looks for:
+  - A pack the app built says `made_by` `app 0.1.11` (seen on an AYN Thor). `peanuts_build.py` writes no such row, so from 1.1 on the builder passes `--made-by "Peanuts Native Builder <version>"` to `pack_android.py`. The inventory can then tell which packs the PC made.
+  - The pack the app uses can be in three places: beside the game (`<TITLE ID>-work/android-pack`), in the app's folder (`files/packs/<TITLE ID>`), or in the build folder set in the app (`<build folder>/<TITLE ID>/pack`, Settings › Library › Build folder). On the AYN Thor all six packs were in the build folder. The library row's `pack` says which one is used.
+- **What the app does not list.** These come from a search with `find` in `/storage/emulated/0/` and on each SD card (`/storage/<id>/`), at most 8 folders deep, skipping `Android/` and hidden folders. The search starts at `/storage/emulated/0/`, not at `/sdcard`: that is a link, and `find` does not follow it. On an AYN Thor used for play, a search 8 deep took 0.5 s and found 6 `.nup` files, 6 packs and 17 `.nsp` files; the games sat 6 folders deep, so a shallower search misses them. It looks for:
   - `*.tmp` files and folders left by copies that stopped;
   - `<TITLE ID>-work` folders with no game beside them;
   - `.nsp`, `.xci`, `.nsz` and `.xcz` files.
@@ -35,7 +37,7 @@ The PC checks these in order and shows the first that fits:
 | **Update on the PC** | The PC has a newer update of this game than the device's `.nup` (from the library and [watch-folders.md](watch-folders.md)). | **Build and copy the update**. |
 | **A newer build is possible** | The app says `ready`, but the pack's `packer` commit or shader library is not what this builder writes now, for example after a newer profile. The pack still starts. | **Build and copy**. The row says that the game runs as it is. |
 | **Ready** | None of the above. | — |
-| **Only the device can build it** | The PC refuses the game (`core.phone_only_reason`: shaders made while the game runs, or Unreal shader archives). | **Copy the game**, then the app's Prepare builds the pack on the device. Whether that needs `prod.keys` on the device is on the device checklist in README. |
+| **Only the device can build it** | The PC refuses the game (`core.phone_only_reason`: shaders made while the game runs, or Unreal shader archives). | **Copy the game**, then build it in the app. The app builds only with `prod.keys` and firmware added (`Library.startBuild` upstream), so the row says so when `status.json` › `app.keys` or `app.firmware` is false. |
 
 - **Who decides.** The app decides whether a pack starts. The PC adds only what it knows better: the updates it has, and what a fresh build would change. It never shows Ready when the app says `build`.
 - **Why "Update the app first" comes first.** A pack the builder makes is for its own Peanuts Native version. Copying it to a different app version may give a pack the app does not start.
@@ -47,7 +49,7 @@ Leftovers are listed under the device's games, with their sizes.
 - **Removed by Clean up** (it asks first and lists every file):
   - `*.tmp` from stopped copies. Only inside the game folder and the app's folder, the places the PC copies to.
   - A pack (`<TITLE ID>-work/android-pack`) whose game is gone.
-  - A pack beside a game while the app uses its own pack in `files/packs/<TITLE ID>`. The app's `pack` row shows which one it starts.
+  - A second pack of a game that the app does not use (beside the game, in its folder or in the build folder). The app's `pack` row shows which one it starts.
 - **Moved, not deleted.** Game files the device no longer needs: `.nsp`, `.xci`, `.nsz` and `.xcz` next to a game the app lists as `ready`. **Clean up** never deletes these. They get **Move to the PC** ([transfers.md](transfers.md)): they are copied to the PC and checked, and only then, after asking, removed from the device.
 
 ## When it is read

@@ -3,7 +3,7 @@
 
 **What the user gains:** the device shows what the PC is doing for it, and games on the PC show up in the app's library to fetch with one tap. Games whose save is in a folder the user picked get backed up too.
 
-Part of 1.3. This is a proposal for the Peanuts Native app. The app's maintainers decide on it, and it would go into `peanuts/docs/CONTROL.md` upstream. The builder's side is [on-the-device.md](on-the-device.md) and [saves.md](saves.md). It goes to the maintainers once 1.1 is released (decision 3 in [README.md](README.md#decisions)).
+Part of 1.3. This is a proposal for the Peanuts Native app. The app's maintainers decide on it, and it would go into `peanuts/docs/CONTROL.md` upstream. The builder's side is [on-the-device.md](on-the-device.md) and [saves.md](saves.md). It goes to the maintainers once 1.1 is released.
 
 ## Why only a few small additions
 

@@ -7,7 +7,7 @@ Part of 1.2. Uses the app's control interface; needs nothing new in the app.
 
 ## What the PC fetches
 
-- **Game logs.** When a device connects, the PC copies new logs from `files/logs` in the app's folder into `devices/<serial>/logs/`. It keeps the newest 30 for each device.
+- **Game logs.** When a device connects, the PC copies new logs from `files/logs` in the app's folder into `devices/<serial>/logs/`. It keeps the newest 30 for each device. Each run's log is `<TITLE ID>-<date>-<time>.log`, and the app writes its own summary beside it as `.digest.txt` (seen on an AYN Thor); the PC fetches both.
 - **How a run ended.** `status.json` › `game` names the last run's `log` and `ended_as`, the last state the game wrote. When that state is not a normal end, the game's row in the device view says "Stopped on 3 Dec at 21:14", with **Make a report**.
 - **Build logs.** For a game the device built itself, the app's `share_build_log` command writes the build log as a `.zip` into `ctl/build-logs/`, and the PC fetches it.
 
@@ -15,7 +15,7 @@ Part of 1.2. Uses the app's control interface; needs nothing new in the app.
 
 **Make a report** makes a folder, `reports/<game>-<time>/`, next to the device's logs, and opens it. The folder holds:
 
-- the game's log, and the build log when there is one;
+- the game's log and its `.digest.txt`, and the build log when there is one;
 - a `report.md` with:
   - the device: model, Android version, GPU;
   - the app's version and commit;
