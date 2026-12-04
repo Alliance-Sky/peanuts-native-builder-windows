@@ -157,6 +157,7 @@ class SavesTest(Device):
         sent = self.sent()
         self.assertEqual(len(sent), 3)
         self.assertTrue(all(".tmp/" in p and self.fake.modes[p] == 0o660 for p in sent))  # never straight into the save; the app's file mode
+        self.assertEqual(sorted(self.asked("shell:chmod 660 ")[0].split()[2:]), sorted(sent))  # also where adbd would leave 644
         for folder in (f"{SAVES}/{TID}.tmp", f"{SAVES}/{TID}.tmp/0001", f"{SAVES}/{TID}_device.tmp"):
             self.assertEqual(self.fake.modes[folder], 0o2770)
         order = self.asked("shell:am start", "sync:RCV2 ", "sync:SND2 ", "shell:rm -rf", "shell:mv ")

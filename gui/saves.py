@@ -327,14 +327,17 @@ def put(transport: str, package: str, title_id: str, backup_: dict | str) -> dic
             dirs |= {"/".join([f"{root}/{part}.tmp", *sub[:i]]) for i in range(1, len(sub) + 1)}
         dirs = sorted(dirs)
         transfers._sh(transport, ["rm", "-rf", *tmps], ["mkdir", "-p", *dirs], ["chmod", oct(DIR_MODE)[2:], *([root] if not had_root else []), *dirs])
+        at = {p: "{}/{}.tmp/{}".format(root, *p.split("/", 1)) for p in sorted(rec["files"])}  # where each file is written
         with adb.Sync(transport) as sync:
-            for p, f in sorted(rec["files"].items()):
-                part, rel = p.split("/", 1)
-                sync.push(objects() / f["sha256"], f"{root}/{part}.tmp/{rel}", mode=FILE_MODE)
+            for p, remote in at.items():
+                sync.push(objects() / rec["files"][p]["sha256"], remote, mode=FILE_MODE)
             there = {f"{part}/{rel}": v for part in parts for rel, v in (transfers._tree(sync, f"{root}/{part}.tmp") or {}).items()}
+        remotes = list(at.values())
+        for i in range(0, len(remotes), 40):  # adbd leaves a pushed file 644 on shared storage: the app could not write it in place
+            transfers._sh(transport, ["chmod", oct(FILE_MODE)[2:], *remotes[i:i + 40]])
         wrong = sorted(set(there) ^ set(rec["files"])) + [p for p, f in rec["files"].items() if p in there and there[p][0] != f["size"]]
-        sums = transfers._sha_on_device(transport, [f"{root}/{p.split('/', 1)[0]}.tmp/{p.split('/', 1)[1]}" for p in rec["files"]])
-        wrong += [p for p, f in rec["files"].items() if sums.get(f"{root}/{p.split('/', 1)[0]}.tmp/{p.split('/', 1)[1]}") != f["sha256"]]
+        sums = transfers._sha_on_device(transport, remotes)
+        wrong += [p for p, f in rec["files"].items() if sums.get(at[p]) != f["sha256"]]
         if wrong:
             raise SaveError(f"The copy on the device is not right ({', '.join(sorted(set(wrong))[:3])}). Nothing was replaced")
         if tasks.game_busy(transport, package):
