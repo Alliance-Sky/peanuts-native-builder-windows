@@ -433,6 +433,9 @@ class Backend(QObject):
         self._watch = inventory.Watch(self)  # reads each device the hub finds ready
         self._hub.deviceReady.connect(self._queue.came)  # tasks waiting for the device start
         self._hub.found.connect(self._queue.found)
+        import watched
+
+        self._watched = watched.Watched(self)  # game files that land in the user's folders
 
     # -- what QML reads --
 
@@ -453,6 +456,7 @@ class Backend(QObject):
     updates = Property(QObject, lambda self: self._updates, constant=True)
     hub = Property(QObject, lambda self: self._hub, constant=True)
     watch = Property(QObject, lambda self: self._watch, constant=True)
+    watched = Property(QObject, lambda self: self._watched, constant=True)
 
     def _read_progress(self) -> dict:
         seconds = int(time.monotonic() - self._started) if self._started else 0
@@ -919,6 +923,7 @@ class Backend(QObject):
             core.drop_unfinished_import(Path(self._importing))
 
     def close(self) -> None:
+        self._watched.close()
         self._cover_dir.cleanup()
 
     @Slot()

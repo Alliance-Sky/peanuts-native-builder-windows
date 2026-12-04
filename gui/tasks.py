@@ -45,10 +45,9 @@ def size_of(record: dict) -> int:
     pack = Path(record.get("pack") or "")
     if pack.is_dir():
         total += sum(p.stat().st_size for p in pack.rglob("*") if p.is_file())
-    game = Path(record.get("game") or "")
-    for p in (game, game.with_suffix(".png")):
-        if record.get("game") and p.is_file():
-            total += p.stat().st_size
+    if record.get("game"):  # Path("").with_suffix() raises
+        game = Path(record["game"])
+        total += sum(p.stat().st_size for p in (game, game.with_suffix(".png")) if p.is_file())
     return total
 
 

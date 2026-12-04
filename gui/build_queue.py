@@ -650,7 +650,8 @@ class BuildQueue(QObject):
             self._auto.discard(serial)
             self._make_plan([serial], auto=True)
 
-    def _make_plan(self, serials: list[str], auto: bool = False) -> None:
+    def _make_plan(self, serials: list[str], auto: bool = False, offered: dict | None = None) -> None:
+        """offered: {serial: title IDs} a watched folder's notice brings to the device, even where its game looks ready."""
         import devices
 
         hub = self.b._hub
@@ -661,10 +662,13 @@ class BuildQueue(QObject):
             if not record or not findings:
                 continue
             speed = transfers.read_records(serial).get("speed")
+            lift = (offered or {}).get(serial, ())
+            games = [{**g, "state": "update_pc"} if g.get("title_id", "").upper() in lift and g.get("state") in ("ready", "newer") else g
+                     for g in findings.get("games", [])]
             found.append({"serial": serial, "name": record.get("name") or serial, "package": record.get("app", ""),
                           "picture": devices.picture(record.get("maker", "") + " " + record.get("model", "")),
                           "free": record.get("free") or 0, "speed": speed, "connected": bool(hub._transport(serial)),
-                          "games": findings.get("games", []), "leftovers": findings.get("leftovers", [])})
+                          "games": games, "leftovers": findings.get("leftovers", [])})
         if not found:
             if not auto:
                 self.b.toast.emit("Plug the device in once so the PC can see what it needs")
@@ -675,7 +679,9 @@ class BuildQueue(QObject):
         self.plan = {"busy": True, "auto": auto, "title": title, "lines": [], "notes": [], "top": "Looking at what is needed"}
         self.planChanged.emit()
         library, repo, peanuts = self.b._library, self.b.repo_dir, self.b.version
-        records = [dict(r) for r in library._records]
+        # a game's newest update or DLC in a watched folder is built in place of the library's pack of it (watch-folders.md)
+        watched = [dict(r) for r in self.b._watched.records()] if getattr(self.b, "_watched", None) else []
+        records = [dict(r) for r in library._records if (r.get("app") or "").upper() not in {w["app"] for w in watched}] + watched
 
         def work():
             import library as lib
@@ -687,7 +693,7 @@ class BuildQueue(QObject):
                     numbers[app] = {v: n for n, v in core.profile_builds(repo, app).items()}
                 label = r.get("version") or ""
                 r["number"] = numbers[app].get(label) or (int(label[1:]) if label[:1] == "v" and label[1:].isdigit() else None)
-                r["state"] = lib.judge(r, repo, peanuts)[0]
+                r["state"] = "old" if r.get("watched") else lib.judge(r, repo, peanuts)[0]  # a watched update is always built
                 r["inputsOk"] = bool(r.get("inputs")) and not lib.gone_inputs(r)
                 r["copySize"] = tasks.size_of(r) if r["state"] != "missing" else 0
             return tasks.plan(found, records)

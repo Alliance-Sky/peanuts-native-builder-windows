@@ -15,6 +15,8 @@ AppPage {
     function show(serial) { picked = serial }   // the panel's Show the device
     onAloneChanged: flick.contentY = 0
 
+    WatchNotice { width: parent.width }
+
     // ---- No devices yet ----
     Card {
         width: parent.width

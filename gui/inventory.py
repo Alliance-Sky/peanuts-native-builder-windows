@@ -424,17 +424,21 @@ class Watch(QObject):
         self._timer.start()
 
     def _context(self) -> tuple:
-        repo = self.b.repo_dir
-        return self.b.version, core.profile_sha(repo), chain(repo), [dict(r) for r in self.b.library._records]
+        repo, watched = self.b.repo_dir, getattr(self.b, "_watched", None)
+        return (self.b.version, core.profile_sha(repo), chain(repo), [dict(r) for r in self.b.library._records],
+                watched.versions() if watched else {})
 
     def _findings(self, inv: dict, ctx: tuple) -> dict:
         """On a thread: describe() with what the PC knows now."""
-        peanuts, packer, shader_chain, records = ctx
+        peanuts, packer, shader_chain, records, downloaded = ctx
         repo = self.b.repo_dir
         for g in inv.get("games", []):
             if g["title_id"] not in self._phone_only:
                 self._phone_only[g["title_id"]] = core.phone_only_reason(repo, g["title_id"])
-        return describe(inv, peanuts, packer, shader_chain, pc_versions(records, repo), self._phone_only)
+        pc = pc_versions(records, repo)
+        for tid, n in downloaded.items():  # the newest update in the watched folders counts too (watch-folders.md)
+            pc[tid] = max(pc.get(tid, 0), n)
+        return describe(inv, peanuts, packer, shader_chain, pc, self._phone_only)
 
     @Slot(str, str, str)
     def look(self, serial: str, transport: str, package: str) -> None:
