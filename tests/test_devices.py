@@ -330,9 +330,15 @@ class DevicesTests(unittest.TestCase):
             (self.case / path.lstrip("/")).write_text(text, encoding="utf-8")
         self.hub.deviceReady.connect(self.backend.watch.look)
         self.addCleanup(self.hub.deviceReady.disconnect, self.backend.watch.look)
+        settled = []
+        self.hub.settled.connect(lambda *a: settled.append(a))
         with FakeAdb(self.case, shell=shell) as fake:
             self.look()
             self.wait(lambda: self.hub.extra.get(SERIAL, {}).get("findings") is not None)
+            self.assertEqual(settled, [(SERIAL, SERIAL, RELEASE)])  # read, and no game runs
+            self.backend.watch.last[SERIAL]["running"] = True  # a game ran at the last read; status.json says it was closed
+            self.backend.watch._status_only()
+            self.wait(lambda: len(settled) == 2)
             card, lines = self.card(), self.hub.panel["rows"][0]["lines"]
             tmp, again = self.case / ROMS.lstrip("/") / "Copy.nup.tmp", self.case / ROMS.lstrip("/") / "Again.nup.tmp"
             again.write_text("t" * 200, encoding="utf-8")  # a copy that runs again after the read: it changed

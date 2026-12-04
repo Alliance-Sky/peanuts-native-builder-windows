@@ -195,6 +195,9 @@ class Hub(QObject):
     # The inventory reads it on a thread and answers with setFindings(serial, {"lines": [...], "games": [...]}).
     deviceReady = Signal(str, str, str)
     found = Signal(str)  # setFindings was called for this device
+    # (serial, adb's name for the connection, package): the device was read and no game runs on it, after it came, after Look again,
+    # and when a game on it was closed. Work that must not run during a game (save backups, log fetches) starts from here.
+    settled = Signal(str, str, str)
     paired = Signal(bool)
 
     def __init__(self, backend) -> None:

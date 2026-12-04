@@ -80,6 +80,20 @@ These are on `main` already, so every change builds on the same names:
 
 The pull requests land in this order as merge commits, and conflicts are solved in the merge. A branch that was pushed is never rebased or force-pushed. Release 1.1.0 follows once all four have landed, and 1.2 starts after that.
 
+## What the 1.2 changes share
+
+These are on `main` already:
+
+- **`Hub.settled(serial, transport, package)`** fires when the inventory has read a device and no game runs on it: after it came, after Look again, and when the game on it was closed (seen by the status read every 2 minutes). Save backups and log fetches start from it, so they never run during a game and never before the inventory.
+- **What each change owns:**
+  - [saves.md](saves.md): `gui/saves.py` and `saves/` in `core.data_dir()`; Settings › Saves; a game's **Saves** list and the restore question. [setup.md](setup.md) uses it through `saves.backups(title_id)`, `saves.has_save(transport, package, title_id)`, `saves.put(transport, package, title_id, backup)` and `saves.last_played(serial) -> {title_id: time}`.
+  - [problem-report.md](problem-report.md): `gui/reports.py`; `devices/<serial>/logs/` and `reports/`; the game row's "Stopped on…"; the live log panel.
+  - [watch-folders.md](watch-folders.md): `gui/watched.py` and `watched.json`; Settings › Library › Watched folders; the notice on the Build page and the Devices tab.
+  - [setup.md](setup.md): `gui/setup.py`; `adb.install(serial, apk)`; the `peanuts_apk` entry the release workflow writes into `release.json`; the setup sheet; the card's **Update Peanuts Native**; and **Bring my saves** as a task kind.
+- **Settings › Devices** gets one row from saves (Back up saves when a device connects) and one from the problem report (Show the device's live log). Each is its own row, so the two changes meet only there.
+
+Landing order: saves, problem report, watched folders, setup. Setup comes last because its **Bring my saves** and its templates use the saves. The same rules as for 1.1 apply: merge commits, no rebase or force-push of a pushed branch. Release 1.2.0 follows once all four have landed.
+
 ## Not planned, and why
 
 - **Copying `prod.keys` or firmware to devices:** a device that plays packs built on the PC needs neither, and both live in the app's private storage, which adb cannot write. A device that builds a game itself needs both, and the user adds them in the app once ([inventory.md](inventory.md)).

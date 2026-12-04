@@ -454,6 +454,8 @@ class Watch(QObject):
                 got = ({**(last or {}), "stale": STALE}, {"lines": [STALE], "games": [], "leftovers": [], "stale": STALE})
             self.last[serial] = got[0]
             self.hub.setFindings(serial, got[1])
+            if not got[0].get("running") and not got[0].get("stale"):
+                self.hub.settled.emit(serial, transport, package)
 
         self.b._work(work, then)
 
@@ -475,13 +477,15 @@ class Watch(QObject):
                 status = control.read_status(transport, inv["package"]) or {}
                 states = {(r.get("title_id") or "").upper(): r.get("state") for r in status.get("library") or [] if isinstance(r, dict)}
                 fresh = {**inv, "games": [{**g, "app_state": states.get(g["title_id"], g["app_state"])} for g in inv["games"]],
-                         "running": bool((status.get("game") or {}).get("running"))}
+                         "running": bool((status.get("game") or {}).get("running")) if status else inv.get("running", False)}  # no file: as it was
                 return fresh, self._findings(fresh, ctx)
 
-            def then(got, serial=serial) -> None:
+            def then(got, serial=serial, transport=transport, was=inv) -> None:
                 if not isinstance(got, Exception) and serial not in self.reading:
                     self.last[serial] = got[0]
                     self.hub.setFindings(serial, got[1])
+                    if was.get("running") and not got[0]["running"]:  # the game was closed
+                        self.hub.settled.emit(serial, transport, got[0]["package"])
 
             self.b._work(work, then)
 
