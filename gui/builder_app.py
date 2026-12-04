@@ -428,6 +428,9 @@ class Backend(QObject):
         import devices
 
         self._hub = devices.Hub(self)  # it follows the adb server once run() starts it
+        import inventory
+
+        self._watch = inventory.Watch(self)  # reads each device the hub finds ready
 
     # -- what QML reads --
 
@@ -447,6 +450,7 @@ class Backend(QObject):
     storage = Property(QObject, lambda self: self._storage, constant=True)
     updates = Property(QObject, lambda self: self._updates, constant=True)
     hub = Property(QObject, lambda self: self._hub, constant=True)
+    watch = Property(QObject, lambda self: self._watch, constant=True)
 
     def _read_progress(self) -> dict:
         seconds = int(time.monotonic() - self._started) if self._started else 0
@@ -700,7 +704,7 @@ class Backend(QObject):
                 python_exe=sys.executable, repo_dir=self.repo_dir, inputs=self._inputs, keys_path=self.keysFile,
                 output_dir=self._prefs["output"], importer_exe=core.importer_path(), update=str(o["update"]),
                 jobs=self._prefs["jobs"], no_shaders=o["noShaders"], any_version=o["anyVersion"], force_nup=o["forceNup"],
-                dry_run=o["dryRun"],
+                dry_run=o["dryRun"], made_by=f"Peanuts Native Builder {core.builder_version()}".strip(),
             )  # Copy to the phone runs after the build, through transfers
         except ValueError as exc:
             self.toast.emit(str(exc))

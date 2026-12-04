@@ -142,6 +142,14 @@ def ago(seconds: float) -> str:
     return "yesterday" if days == 1 else f"{days} days ago"
 
 
+def as_of(read: str) -> str:
+    """"As of 3 days ago" for an inventory read at read (%Y-%m-%dT%H:%M:%S); "" when unknown."""
+    try:
+        return "As of " + ago(time.time() - time.mktime(time.strptime(read, "%Y-%m-%dT%H:%M:%S")))
+    except (TypeError, ValueError, OverflowError):
+        return ""
+
+
 def size_words(n: int) -> str:
     return f"{n / 1024 ** 3:.1f} GB" if n >= 1024 ** 3 else f"{n / 1024 ** 2:.0f} MB"
 
@@ -300,7 +308,7 @@ class Hub(QObject):
         serial = record["serial"]
         transport, extra = self._transport(serial), self.extra.get(serial, {})
         raw = self.live.get(serial, {}).get("state", "")  # a cable connection is named by the serial: its state before it is allowed
-        findings = extra.get("findings")
+        findings = extra.get("findings") or (None if transport else record.get("inventory"))  # away: what was found last time
         if extra.get("game") and transport:
             state = "game"
         elif transport:
@@ -326,7 +334,9 @@ class Hub(QObject):
             "appWords": app_label(app) if app else "No Peanuts Native",
             "state": state, "line": line, "seen": seen, "connected": bool(transport),
             "used": (whole - free) / whole if whole else 0, "space": f"{size_words(free)} free of {size_words(whole)}" if whole else "",
-            "games": (findings or {}).get("games", []),
+            "games": (findings or {}).get("games", []), "leftovers": (findings or {}).get("leftovers", []),
+            "cleanSize": (findings or {}).get("cleanSize", ""), "stale": (findings or {}).get("stale", ""),
+            "asOf": as_of(findings.get("read", "")) if findings and not transport else "",
         }
 
     def _cards(self) -> list[dict]:

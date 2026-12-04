@@ -12,10 +12,16 @@
 - files(fake) is a shell handler for the commands gui/transfers.py runs on the folder (cp -a, sha256sum, rm, mv, df, mkdir -p,
   dumpsys battery); fake.free and fake.battery set what df and dumpsys answer.
 fake.requests lists every request in order (host requests, shell commands as "shell:<command>", sync as "sync:<WORD> <path>").
+
+FolderShell(tmp, status=...) is a shell handler that answers from the folder as a device's toybox would: cat, find (names, -path and
+hidden-folder prunes, -maxdepth, -type f -exec stat), grep -H '', du -sk, df -k and dumpsys battery, and the app's side of the control
+interface (pidof <package>:game, am start writes status.json with last_result as the app does).
 """
 from __future__ import annotations
 
+import fnmatch
 import hashlib
+import json
 import os
 import shlex
 import shutil
@@ -285,3 +291,103 @@ def files(fake: FakeAdb, other: Callable[[str, str], tuple[str, str, int]] | Non
         return result
 
     return handle
+
+
+class FolderShell:
+    """Shell commands answered from the folder that stands for the device's storage (see the module's text)."""
+
+    def __init__(self, root: Path, status: dict | None = None, package: str = "dev.nxnative.android.test.peanuts", game: bool = False,
+                 free: int = 20 << 30, size: int = 64 << 30) -> None:
+        self.root, self.status, self.package, self.game, self.free, self.size = Path(root), status, package, game, free, size
+        self.battery = {"level": 80, "status": 2, "USB powered": "true"}
+
+    def path(self, device_path: str) -> Path:
+        return self.root / device_path.lstrip("/")
+
+    def __call__(self, serial: str, command: str) -> tuple[str, str, int]:
+        words = shlex.split(command.replace(" 2>/dev/null", ""))
+        handler = getattr(self, "_" + words[0], None)
+        return handler(words) if handler else ("", f"{words[0]}: not found\n", 127)
+
+    def _pidof(self, words: list[str]) -> tuple[str, str, int]:
+        return ("1635\n", "", 0) if self.game and words[1] == self.package + ":game" else ("", "", 1)
+
+    def _am(self, words: list[str]) -> tuple[str, str, int]:
+        extras = dict(zip(words[5::3], words[6::3]))
+        if self.status is not None:
+            f = self.path(f"/storage/emulated/0/Android/data/{self.package}/files/ctl/status.json")
+            f.parent.mkdir(parents=True, exist_ok=True)
+            last = {"id": extras.get("id"), "cmd": extras.get("cmd"), "ok": True, "pending": False}
+            f.write_text(json.dumps({**self.status, "last_result": last}), encoding="utf-8")
+        return "Starting: Intent { cmp=... }\n", "", 0
+
+    def _cat(self, words: list[str]) -> tuple[str, str, int]:
+        p = self.path(words[1])
+        return (p.read_text(encoding="utf-8"), "", 0) if p.is_file() else ("", f"cat: {words[1]}: No such file or directory\n", 1)
+
+    def _grep(self, words: list[str]) -> tuple[str, str, int]:
+        out = []
+        for name in words[3:]:  # grep -H '' <files>
+            p = self.path(name)
+            if p.is_file():
+                out += [f"{name}:{line}\n" for line in p.read_text(encoding="utf-8").splitlines()]
+        return "".join(out), "", 0 if out else 1
+
+    def _du(self, words: list[str]) -> tuple[str, str, int]:
+        out = []
+        for name in words[2:]:  # du -sk <paths>
+            p = self.path(name)
+            if p.exists():
+                total = p.stat().st_size if p.is_file() else sum(f.stat().st_size for f in p.rglob("*") if f.is_file())
+                out.append(f"{(total + 1023) // 1024}\t{name}\n")
+        return "".join(out), "", 0
+
+    def _df(self, words: list[str]) -> tuple[str, str, int]:
+        lines = ["Filesystem 1K-blocks Used Available Use% Mounted on\n"]
+        lines += [f"/dev/fuse {self.size >> 10} {(self.size - self.free) >> 10} {self.free >> 10} 69% {name}\n" for name in words[2:]]
+        return "".join(lines), "", 0
+
+    def _stat(self, words: list[str]) -> tuple[str, str, int]:
+        out = []
+        for name in words[3:]:  # stat -c '%s %Y %n' <paths>
+            p = self.path(name)
+            if p.exists():
+                out.append(f"{p.stat().st_size if p.is_file() else 4096} {int(p.stat().st_mtime)} {name}\n")
+        return "".join(out), "", 0
+
+    def _dumpsys(self, words: list[str]) -> tuple[str, str, int]:
+        return "Current Battery Service state:\n" + "".join(f"  {k}: {v}\n" for k, v in self.battery.items()), "", 0
+
+    def _find(self, words: list[str]) -> tuple[str, str, int]:
+        i = 1
+        while i < len(words) and not words[i].startswith("-"):
+            i += 1
+        roots, rest = words[1:i], words[i:]
+        if rest[:2] == ["-type", "f"]:  # find <dir> -type f -exec stat -c '%Y %s %n' {} +
+            out = []
+            for root in roots:
+                base = self.path(root)
+                for f in sorted(base.rglob("*")) if base.is_dir() else []:
+                    if f.is_file():
+                        out.append(f"{int(f.stat().st_mtime)} {f.stat().st_size} {root}/{f.relative_to(base).as_posix()}\n")
+            return "".join(out), "", 0
+        depth, split = int(rest[rest.index("-maxdepth") + 1]), rest.index("-prune")
+        prune_paths = [rest[j + 1] for j in range(split) if rest[j] == "-path"]
+        prune_names = [rest[j + 1] for j in range(split) if rest[j] == "-name"]
+        names = [(rest[j] == "-iname", rest[j + 1]) for j in range(split, len(rest)) if rest[j] in ("-name", "-iname")]
+        out = []
+
+        def walk(device: str, level: int) -> None:
+            folder = self.path(device)
+            for child in sorted(folder.iterdir()) if folder.is_dir() else []:
+                path = f"{device}/{child.name}"
+                if path in prune_paths or any(fnmatch.fnmatchcase(child.name, n) for n in prune_names):
+                    continue
+                if any(fnmatch.fnmatchcase(child.name.lower() if ci else child.name, n) for ci, n in names):
+                    out.append(path + "\n")
+                if child.is_dir() and level < depth:
+                    walk(path, level + 1)
+
+        for root in roots:
+            walk(root.rstrip("/"), 1)
+        return "".join(out), "", 0

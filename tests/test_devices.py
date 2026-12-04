@@ -21,6 +21,27 @@ from test_control import FakeApp
 
 SERIAL, WIFI = "7f4b4626", "192.168.1.20:5555"
 RELEASE, TEST = "dev.nxnative.android.peanuts", "dev.nxnative.android.test.peanuts"
+ROMS = "/storage/emulated/0/Games/Peanut Roms"
+INVENTORY_STATUS = {"app": {"version": "0.1.11", "keys": True, "firmware": True, "folders": {"game": {"path": ROMS}}}, "game": {"running": False},
+                    "library": [{"title_id": "0100000000A10000", "name": "Game One", "state": "ready", "pack": f"{ROMS}/0100000000A10000-work/android-pack",
+                                 "game": f"{ROMS}/Game One [0100000000A10000][v65536].nup"},
+                                {"title_id": "0100000000A20000", "name": "Game Two", "state": "build", "pack": None,
+                                 "game": f"{ROMS}/Game Two [0100000000A20000][v0].nup"}]}
+FINDINGS = {  # a device's games in every state, and leftovers of every kind, as the inventory hands them to the hub
+    "lines": ["1 game needs an update", "1 game needs a build", "1.2 GB of leftovers"], "cleanSize": "1.2 GB", "stale": "",
+    "games": [{"title_id": f"01000000000{i}0000", "name": name, "state": key, "line": line, "action": action}
+              for i, (name, key, line, action) in enumerate((
+                  ("Copying game", "copying", "Copying", "Stop"), ("Older app", "update_app", "Update the app first", "Update Peanuts Native on the device"),
+                  ("Needs one", "build", "Needs a build · No pack yet", "Build and copy"), ("Update game", "update_pc", "Update on the PC", "Build and copy the update"),
+                  ("Newer game", "newer", "A newer build is possible · The game runs as it is", "Build and copy"),
+                  ("Ready game", "ready", "Ready · Built on the PC", ""), ("Device game", "device_only", "Only the device can build it", "Copy the game")))],
+    "leftovers": [{"path": f"{ROMS}/{name}", "name": name, "kind": kind, "words": words, "size": 1, "sizeWords": size, "clean": action == "clean", "action": action}
+                  for name, kind, words, size, action in (
+                      ("Copy.nup.tmp", "tmp", "Left by a copy that stopped", "300 MB", "clean"),
+                      ("android-pack", "orphan", "A pack whose game is gone", "900 MB", "clean"),
+                      ("pack", "second", "A second pack the app does not use", "200 MB", ""),
+                      ("Game.nsp", "game", "Game files the device no longer needs", "6.1 GB", "move"))],
+}
 THOR_WIFI = f"{WIFI}\tdevice product:kalama model:AYN_Thor device:kalama transport_id:2\n"
 
 
@@ -77,6 +98,7 @@ class DevicesTests(unittest.TestCase):
         cls.app = QGuiApplication.instance() or builder_app.make_app(["test"])
         cls.backend = builder_app.Backend(cls.repo)
         cls.hub = cls.backend.hub
+        cls.hub.deviceReady.disconnect(cls.backend.watch.look)  # the hub alone here; the inventory's reads have their own test below
         cls.engine = builder_app.make_window(cls.backend)
 
     @classmethod
@@ -295,6 +317,40 @@ class DevicesTests(unittest.TestCase):
 
     # -- the window --
 
+    def test_the_inventory_fills_the_card_and_the_panel(self):
+        from fake_adb import FolderShell, files
+
+        device, folder = Device(self.case), FolderShell(self.case, status=INVENTORY_STATUS, package=RELEASE)
+        shell = lambda t, c: device(t, c) if c.split()[0] in ("getprop", "pm") or c.startswith("dumpsys package") else folder(t, c)
+        for path, text in ((f"{ROMS}/Game One [0100000000A10000][v65536].nup", "n" * 4096), (f"{ROMS}/0100000000A10000-work/android-pack/pack.tsv",
+                           "title_id\t0100000000A10000\nversion\t65536\nmade_by\tPeanuts Native Builder 1.1.0\n"),
+                           (f"{ROMS}/Game Two [0100000000A20000][v0].nup", "n"), (f"{ROMS}/Copy.nup.tmp", "t" * 3000),
+                           (f"{ROMS}/Again.nup.tmp", "t" * 100)):
+            (self.case / path.lstrip("/")).parent.mkdir(parents=True, exist_ok=True)
+            (self.case / path.lstrip("/")).write_text(text, encoding="utf-8")
+        self.hub.deviceReady.connect(self.backend.watch.look)
+        self.addCleanup(self.hub.deviceReady.disconnect, self.backend.watch.look)
+        with FakeAdb(self.case, shell=shell) as fake:
+            self.look()
+            self.wait(lambda: self.hub.extra.get(SERIAL, {}).get("findings") is not None)
+            card, lines = self.card(), self.hub.panel["rows"][0]["lines"]
+            tmp, again = self.case / ROMS.lstrip("/") / "Copy.nup.tmp", self.case / ROMS.lstrip("/") / "Again.nup.tmp"
+            again.write_text("t" * 200, encoding="utf-8")  # a copy that runs again after the read: it changed
+            os.utime(again, (time.time() + 60, time.time() + 60))
+            fake.shell = files(fake, other=shell)  # transfers' rm on the folder
+            self.backend.watch.cleanUp(SERIAL, card["leftovers"])  # after its question: what it showed, through transfers.remove
+            self.wait(lambda: not tmp.exists() and self.hub.busy == "")
+            self.wait(lambda: [x["name"] for x in self.card()["leftovers"]] == ["Again.nup.tmp"])  # it looked again
+        self.assertTrue(again.exists())  # changed since the question: it stays
+        self.assertTrue((self.case / ROMS.lstrip("/") / "Game Two [0100000000A20000][v0].nup").exists())
+        self.assertEqual([(g["name"], g["state"]) for g in card["games"]], [("Game One", "ready"), ("Game Two", "build")])
+        self.assertIn("Built on the PC", card["games"][0]["line"])
+        self.assertEqual([(x["name"], x["clean"]) for x in card["leftovers"]], [("Again.nup.tmp", True), ("Copy.nup.tmp", True)])
+        self.assertEqual(card["leftovers"][1]["stat"]["size"], 3000)
+        self.assertEqual(lines, ["1 game needs a build", "1 MB of leftovers"])
+        self.assertEqual(card["line"], "1 game needs a build")
+        self.assertEqual(self.saved()[0]["inventory"]["games"][1]["state"], "build")  # kept while it is away
+
     def test_the_tab_and_the_panel_draw_without_an_error(self):
         from PySide6.QtCore import QObject
 
@@ -308,6 +364,7 @@ class DevicesTests(unittest.TestCase):
             window.grabWindow()  # no devices yet
             with FakeAdb(self.case, shell=Device(self.case, apps={RELEASE: "0.1.11", TEST: "0.1.11"})):
                 self.look()
+            self.hub.setFindings(SERIAL, FINDINGS)
             self.hub.records["R5CT30"] = {"serial": "R5CT30", "name": "Pixel 8", "model": "Pixel 8", "lastSeen": time.time() - 3 * 86400, "link": "cable"}
             self.hub.cardsChanged.emit()
             for width in (1400, 900):
@@ -315,6 +372,11 @@ class DevicesTests(unittest.TestCase):
                 window.grabWindow()
                 page.setProperty("picked", SERIAL)
                 window.grabWindow()
+                ask = page.findChild(QObject, "cleanUp")
+                ask.setProperty("card", page.property("chosen"))
+                ask.open()
+                window.grabWindow()
+                ask.close()
                 page.setProperty("picked", "")
             self.hub.closePanel()
         window.setProperty("page", "settings")
