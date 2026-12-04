@@ -79,6 +79,14 @@ class TransfersTest(unittest.TestCase):
         self.assertEqual(len(record), 7)
         self.assertEqual(record[f"{BESIDE}/pack.tsv"]["sha256"], transfers.sha256(self.pack / "pack.tsv"))
 
+    def test_only_a_big_enough_copy_sets_the_speed(self) -> None:
+        transfers.copy_game(SERIAL, TEST, self.pack, self.nup)
+        self.assertNotIn("speed", transfers.read_records(SERIAL))  # a few KB say nothing about the cable
+        (self.pack / "pack.tsv").write_text("changed", encoding="utf-8")
+        with mock.patch.object(transfers, "SPEED_FROM", 1):
+            transfers.copy_game(SERIAL, TEST, self.pack, self.nup)
+        self.assertGreater(transfers.read_records(SERIAL)["speed"], 0)
+
     def test_scan_is_sent_after_the_copies(self) -> None:
         transfers.copy_game(SERIAL, TEST, self.pack, self.nup)
         order = [r for r in self.fake.requests if r.startswith("sync:SND2 ") or r.startswith("shell:am start")]
