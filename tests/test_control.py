@@ -97,7 +97,6 @@ class ControlTest(unittest.TestCase):
             with self.assertRaisesRegex(adb.AdbError, "no answer"):
                 control.send(SERIAL, TEST, "status", timeout=1.0)
 
-
     def test_an_answer_adb_may_not_read(self) -> None:
         app = FakeApp(self.tmp)
         closed = lambda s, c: ("", f"cat: {shlex.split(c)[1]}: Permission denied\n", 1) if c.startswith("cat ") else app(s, c)  # noqa: E731
@@ -106,6 +105,7 @@ class ControlTest(unittest.TestCase):
             with self.assertRaisesRegex(adb.AdbError, r"Permission denied.*chmod 2770 '/storage/emulated/0/Android/data/dev.nxnative.android.test.peanuts/files/ctl'"):
                 control.send(SERIAL, TEST, "status", timeout=10.0)
             self.assertLess(time.monotonic() - started, 5)  # said at once, not after the wait
+
 
 if __name__ == "__main__":
     unittest.main()
