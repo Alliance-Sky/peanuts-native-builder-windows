@@ -99,6 +99,12 @@ class InventoryTest(unittest.TestCase):
         a = next(g for g in inv["games"] if g["title_id"] == A)
         self.assertEqual(inventory.state(a, inv, PEANUTS, PACKER, "ffff0000", {})["state"], "newer")
 
+    def test_an_app_that_never_ran_a_game(self) -> None:
+        self.status["game"] = None  # a fresh install writes null until its first game
+        inv, _ = self.read()
+        self.assertFalse(inv["running"])
+        self.assertTrue(inv["games"])
+
     def test_what_is_read(self) -> None:
         inv, _ = self.read()
         a = next(g for g in inv["games"] if g["title_id"] == A)
