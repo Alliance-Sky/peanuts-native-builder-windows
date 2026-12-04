@@ -7,14 +7,14 @@ on:
   workflow_dispatch:
     inputs:
       release:
-        description: Publish a release (off builds and tests only)
+        description: Build the files of a release (published from the owner's account with .github/scripts/publish_release.py)
         type: boolean
         default: false
   schedule:
     - cron: '0 3 * * *'
 
 permissions:
-  contents: write
+  contents: read  # nothing is published from here: releases come from the owner's account (.github/scripts/publish_release.py)
 
 jobs:
   check-upstream:
@@ -229,15 +229,6 @@ jobs:
           name: windows-gui-preview
           path: gui-preview.png
 
-      - name: Upload the zip and Setup.exe
-        uses: actions/upload-artifact@v4
-        with:
-          name: PeanutsBuilder-${{ needs.check-upstream.outputs.builder_version }}
-          path: |
-            dist/PeanutsBuilder-Windows-Portable.zip
-            dist/PeanutsBuilder-Setup.exe
-          retention-days: 7
-
       - name: Write release notes and release.json
         shell: pwsh
         run: |
@@ -260,15 +251,32 @@ jobs:
           } | ConvertTo-Json | Set-Content -Encoding utf8NoBOM dist\release.json
           Get-Content dist\release.json
 
-      - name: Publish GitHub Release
-        if: needs.check-upstream.outputs.release == 'true'
-        uses: softprops/action-gh-release@v2
+      - name: What the release would be
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          [ordered]@{
+            tag = "v${{ needs.check-upstream.outputs.builder_version }}"
+            title = "Peanuts Native Builder ${{ needs.check-upstream.outputs.builder_version }} – based on Peanuts Native ${{ needs.check-upstream.outputs.app_version }}"
+            commit = "${{ github.sha }}"
+            release = "${{ needs.check-upstream.outputs.release }}" -eq "true"
+          } | ConvertTo-Json | Set-Content -Encoding utf8NoBOM dist/release-meta.json
+          Get-Content dist/release-meta.json
+
+      - name: Upload the release files
+        uses: actions/upload-artifact@v4
         with:
-          tag_name: v${{ needs.check-upstream.outputs.builder_version }}
-          target_commitish: ${{ github.sha }}
-          name: Peanuts Native Builder ${{ needs.check-upstream.outputs.builder_version }} – based on Peanuts Native ${{ needs.check-upstream.outputs.app_version }}
-          body_path: dist/release-notes.md
-          files: |
+          name: release-${{ needs.check-upstream.outputs.builder_version }}
+          path: |
             dist/PeanutsBuilder-Windows-Portable.zip
             dist/PeanutsBuilder-Setup.exe
             dist/release.json
+            dist/release-notes.md
+            dist/release-meta.json
+          retention-days: ${{ needs.check-upstream.outputs.release == 'true' && 30 || 7 }}
+
+      - name: Ready to publish
+        if: needs.check-upstream.outputs.release == 'true'
+        shell: pwsh
+        run: |
+          "Release files for v${{ needs.check-upstream.outputs.builder_version }} are ready. Publish them from the owner's account: ``python .github/scripts/publish_release.py ${{ github.run_id }}``" | Add-Content $env:GITHUB_STEP_SUMMARY
