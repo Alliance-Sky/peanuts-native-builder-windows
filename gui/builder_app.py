@@ -25,6 +25,7 @@ import build_queue
 import peanuts_gui_win as core
 import selfupdate
 import storage
+import transfers
 
 QML = Path(__file__).resolve().parent / "qml"
 WINDOWS = sys.platform == "win32"
@@ -695,8 +696,8 @@ class Backend(QObject):
                 python_exe=sys.executable, repo_dir=self.repo_dir, inputs=self._inputs, keys_path=self.keysFile,
                 output_dir=self._prefs["output"], importer_exe=core.importer_path(), update=str(o["update"]),
                 jobs=self._prefs["jobs"], no_shaders=o["noShaders"], any_version=o["anyVersion"], force_nup=o["forceNup"],
-                dry_run=o["dryRun"], push_adb=o["push"], serial=o["serial"],
-            )
+                dry_run=o["dryRun"],
+            )  # Copy to the phone runs after the build, through transfers
         except ValueError as exc:
             self.toast.emit(str(exc))
             return
@@ -718,7 +719,7 @@ class Backend(QObject):
         self._set("state", "building")
         self._start(cmd, self._build_line, self._build_done)
 
-    def _show_step(self, step: str, done: int = 0, total: int = 0) -> None:
+    def _show_step(self, step: str, done: int = 0, total: int = 0, count: str = "") -> None:
         if step not in self._steps:
             return
         at, before = self._steps.index(step), self._progress.get("step")
@@ -739,7 +740,7 @@ class Backend(QObject):
         whole = core.overall_fraction(self._steps, step, fraction)
         self._set("progress", {
             "step": step, "label": labels[step], "rows": rows, "times": times, "fraction": fraction, "counted": total > 0,
-            "count": f"{done:,} of {total:,}" if total > 0 and step in ("find", "make") else "",
+            "count": count or (f"{done:,} of {total:,}" if total > 0 and step in ("find", "make") else ""),
             "overall": whole, "percent": int(whole * 100),
         })
 
@@ -762,16 +763,58 @@ class Backend(QObject):
             self._importing = line[len("importing into "):].strip()
 
     def _build_done(self, code: int | None) -> None:
+        o = self._built["options"]
+        pack = self._result.get("pack", "")
+        if code == 0 and o["push"] and not o["dryRun"] and pack and Path(pack).is_dir():
+            self._copy_built(pack, self._result.get("game", ""), o["serial"])
+        else:
+            self._build_end(code)
+
+    def _copy_built(self, pack: str, game: str, serial: str) -> None:
+        """Copy to the phone after the build: only what changed, never half a pack on the phone."""
+        self._job = "copy"  # Stop works while it copies
+        self._show_step("copy")
+        self._clock.start()
+        self._log.add(f"Copying to the phone: {pack}")
+
+        def shown(p: dict) -> None:
+            self._call.emit(lambda: self._state == "building" and self._show_step("copy", p["done"], p["total"], transfers.speed_words(p)))
+
+        def work():
+            adb_exe = shutil.which("adb", path=core.tool_env(self.repo_dir).get("PATH"))
+            return transfers.to_phone(serial, Path(pack), Path(game) if game else None, Path(adb_exe) if adb_exe else None,
+                                      progress=shown, stop=lambda: self._stopping)
+
+        def then(got) -> None:
+            self._job = None
+            self._clock.stop()
+            if isinstance(got, Exception):
+                self._log.add(f"[ERROR] {got}")
+                stopped = isinstance(got, transfers.Stopped)
+                self._build_end(0, {"title": "The copy was stopped" if stopped else "The pack was not copied to the phone",
+                                    "advice": "The pack itself is finished. " + ("Copy it again from the Library." if stopped else
+                                              f"{got}." if isinstance(got, transfers.TransferError) else
+                                              "Check the cable and that USB debugging is allowed, then copy it again from the Library."),
+                                    "stopped": stopped})
+            else:
+                self._log.add(f"Copied {got['files']} changed files ({transfers.size_words(got['sent'])}) in {got['took']:.0f} s.")
+                self._build_end(0)
+
+        self._work(work, then)
+
+    def _build_end(self, code: int | None, copy_problem: dict | None = None) -> None:
         took = int(time.monotonic() - self._started)
         self._started = 0.0
         built, o = self._built, self._built["options"]  # the game that was built, whatever the page shows now
         if code == 0:
             self._set("result", {
                 **self._result, "took": f"{took // 60} min {took % 60} s" if took >= 60 else f"{took} s",
-                "dryRun": o["dryRun"], "pushed": o["push"] and not o["dryRun"],
+                "dryRun": o["dryRun"], "pushed": o["push"] and not o["dryRun"] and not copy_problem,
                 "ready": Path(self._result.get("pack", "")).is_dir() if self._result.get("pack") else False,
             })
-            self._set("state", "done")
+            if copy_problem:
+                self._set("problem", copy_problem)
+            self._set("state", "failed" if copy_problem else "done")
             if self._result["ready"] and not o["dryRun"]:
                 g = built["game"]
                 self.packBuilt.emit({
@@ -788,7 +831,7 @@ class Backend(QObject):
             self._log.add("Stopped." if self._stopping else f"Exited with code {code}.")
             self._set("problem", {"title": title, "advice": advice, "stopped": self._stopping})
             self._set("state", "failed")
-        if not self._queue.after_build(built["id"], code):
+        if not self._queue.after_build(built["id"], 1 if copy_problem else code):
             self.finished.emit()  # the taskbar button lights up once, when the list is done
 
     def _start(self, cmd: list[str], on_line, on_done) -> None:
