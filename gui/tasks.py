@@ -185,22 +185,21 @@ def next_steps(rows: list[dict], connected: set[str], now: float) -> tuple[list[
         if r.get("kind") not in DEVICE_KINDS or r["state"] != "waiting":
             continue
         deps = [by_id.get(i) for i in r.get("after") or []]
-        if r["kind"] == "copy" and deps:
+        if r["kind"] == "copy" and deps:  # a build that ended already handed its pack over (built()); this one still runs, or is gone
             dep = deps[0]
-            if dep is None or dep["state"] in ("failed", "skipped") or (dep["state"] == "ready" and not (dep.get("result") or {}).get("pack")):
-                ends[r["id"]] = ("skipped", "Not copied: the build failed")
+            if dep is None:
+                ends[r["id"]] = ("skipped", "Not copied: its build was taken off the list")
                 continue
-            if dep["state"] == "stopped":
-                ends[r["id"]] = ("skipped", "Not copied: the build was stopped")
+            if dep["state"] in SETTLED:
+                ends[r["id"]] = built(dep)
                 continue
-            if dep["state"] not in SETTLED:
-                waits[r["id"]] = "Waits for its build"
-                continue
+            waits[r["id"]] = "Waits for its build"
+            continue
         if r["kind"] == "scan":
             if any(d is not None and d["state"] not in SETTLED and d["id"] not in ends for d in deps):
                 waits[r["id"]] = "After the copies"
                 continue
-            if not any(d is not None and d["state"] == "copied" for d in deps):
+            if not r.get("new"):  # set when one of its copies landed; kept in queue.json when the copies' rows are gone
                 ends[r["id"]] = ("skipped", "Nothing new to tell the app")
                 continue
         if r["serial"] not in connected:
@@ -213,6 +212,15 @@ def next_steps(rows: list[dict], connected: set[str], now: float) -> tuple[list[
             start.append(r["id"])
             busy.add(r["serial"])
     return start, waits, ends
+
+
+def built(build: dict) -> tuple[str, str] | dict:
+    """What a build that ended means for a copy waiting for it: {"pack", "nup", "after": []} to carry on its own, or (state, words)
+    to end it."""
+    pack = (build.get("result") or {}).get("pack")
+    if build["state"] in ("ready", "copied") and pack:
+        return {"pack": pack, "nup": build["result"].get("game", ""), "after": []}
+    return ("skipped", "Not copied: the build was stopped" if build["state"] == "stopped" else "Not copied: the build failed")
 
 
 # ---- The work, on a thread ----

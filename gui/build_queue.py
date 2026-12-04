@@ -497,9 +497,6 @@ class BuildQueue(QObject):
 
     def _start_task(self, entry: dict, transport: str) -> None:
         ident = entry["id"]
-        if entry["kind"] == "copy" and entry.get("after"):
-            built = self.entries.get(entry["after"][0])
-            entry = {**entry, "pack": built["result"]["pack"], "nup": built["result"].get("game", "")}
         self._run.append(ident)
         self._stops[ident] = False
         self.entries.change(ident, state="running", reason="", pack=entry.get("pack", ""), nup=entry.get("nup", ""), progress={})
@@ -526,6 +523,9 @@ class BuildQueue(QObject):
                 self.entries.change(ident, state=state, reason=reason, progress={})
             else:
                 self.entries.change(ident, state=got["state"], note=got["note"], reason="" if got["state"] != "failed" else got["note"], progress={})
+                if got["state"] == "copied":  # its Tell the app has something to say, even once this row is cleared
+                    for scan in [e for e in self.entries.rows if e["kind"] == "scan" and ident in (e.get("after") or [])]:
+                        self.entries.change(scan["id"], new=True)
                 if entry["kind"] == "scan" and getattr(self.b, "_watch", None):
                     self.b._watch.lookAgain(entry["serial"])  # the device's games as they are now
             was = self.running
@@ -579,6 +579,13 @@ class BuildQueue(QObject):
             else:
                 state, reason = ("stopped", "") if problem.get("stopped") else ("failed", problem.get("title", ""))
             self.entries.change(ident, state=state, reason=reason, result=result, problem=problem)
+            # its copies carry the pack themselves from now on: Clear finished or a restart cannot take it from them
+            for copy in [e for e in self.entries.rows if e["kind"] == "copy" and e["state"] == "waiting" and e.get("after") == [ident]]:
+                got = tasks.built(self.entries.get(ident))
+                if isinstance(got, dict):
+                    self.entries.change(copy["id"], **got)
+                else:
+                    self.entries.change(copy["id"], state=got[0], reason=got[1])
         if ident == self.current:
             self.current = ""
         self._changed()

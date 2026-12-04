@@ -132,6 +132,8 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(start, [])
         r[0]["state"] = "stopped"
         self.assertEqual(tasks.next_steps(r, {"thor"}, 0)[2]["c1"], ("skipped", "Not copied: the build was stopped"))
+        self.assertEqual(tasks.next_steps(r[1:], {"thor"}, 0)[2]["c1"], ("skipped", "Not copied: its build was taken off the list"))
+        self.assertEqual(tasks.built({"state": "ready", "result": {"pack": "p", "game": "g.nup"}}), {"pack": "p", "nup": "g.nup", "after": []})
 
     def test_waiting_for_a_device_and_for_a_running_game(self):
         r = rows(("c1", "copy", "waiting", "thor"), ("c2", "copy", "waiting", "pixel"))
@@ -145,7 +147,9 @@ class RuleTests(unittest.TestCase):
         r = rows(("c1", "copy", "running", "thor"), ("s", "scan", "waiting", "thor", ["c1"]))
         self.assertEqual(tasks.next_steps(r, {"thor"}, 0)[1], {"s": "After the copies"})
         r[0]["state"] = "copied"
+        r[1]["new"] = True  # the list marks it when the copy lands
         self.assertEqual(tasks.next_steps(r, {"thor"}, 0)[0], ["s"])
+        self.assertEqual(tasks.next_steps(r[1:], {"thor"}, 0)[0], ["s"])  # the copy's row cleared, or a restart
 
 
 class SavedListTests(unittest.TestCase):
@@ -380,6 +384,29 @@ class ListTests(unittest.TestCase):
             self.wait(lambda: self.by("copy")[0]["reason"] == "Waits until the game is closed")
             self.wait(lambda: not self.q.isRunning)
         self.assertEqual(self.by("copy")[0]["state"], "copied")
+
+    def test_a_copy_keeps_its_built_pack_after_clear_finished_and_a_restart(self):
+        import build_queue
+
+        self.plug("thor", on=False)
+        self.start({"thor": [(ONE, "build")]}, [self.lib("r1", ONE, "old", "One")])
+        self.wait(lambda: self.by("build")[0]["state"] == "ready")
+        self.q.clearFinished()
+        self.assertEqual(self.by("build"), [])
+        copy = self.by("copy")[0]
+        self.assertEqual((Path(copy["pack"]), copy["after"]), (self.repo, []))
+        fresh = build_queue.BuildQueue(self.backend)  # what the next start reads from queue.json
+        try:
+            again = next(e for e in fresh.entries.rows if e["kind"] == "copy")
+            self.assertEqual((Path(again["pack"]), again["after"], again["state"]), (self.repo, [], "waiting"))
+        finally:
+            fresh.setParent(None)
+        self.plug("thor")
+        self.q.came("thor", "thor", TEST)
+        self.wait(lambda: not self.q.isRunning)
+        self.assertEqual(self.by("copy")[0]["state"], "copied")
+        self.assertEqual([Path(x[4]) for x in self.log if x[0] == "start" and x[1] == copy["id"]], [self.repo])
+        self.assertEqual(self.by("scan")[0]["state"], "done")
 
     def test_device_tasks_are_kept_in_queue_json(self):
         self.plug("thor", on=False)
