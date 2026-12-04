@@ -46,7 +46,6 @@ class LibraryTests(unittest.TestCase):
             mock.patch.object(core, "CONFIG_PATH", cls.root / "prefs.json"),
             mock.patch.dict(os.environ, {"ANDROID_ADB_SERVER_PORT": "1", "PEANUTS_BUILDER_DATA": str(cls.data)}),
             mock.patch.object(builder_app, "run_quiet", side_effect=AssertionError("no tool runs here")),
-            mock.patch.object(library, "run_quiet", side_effect=AssertionError("no tool runs here")),
         ]
         for p in patches:
             p.start()
@@ -190,15 +189,47 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual((self.case / "library.json.broken").read_text(encoding="utf-8"), "{not json")
         self.assertEqual(self.lib_module.load(self.case / "none.json"), ([], False))
 
-    def test_copy_to_the_phone_runs_the_copy_a_build_ends_with(self):
+    def test_copy_to_the_phone_copies_the_pack_and_its_game(self):
         built = self.built(self.case)
-        cmd = self.lib_module.push_command("python.exe", self.repo, built, "SERIAL1")
-        self.assertEqual(cmd, [
-            "python.exe", str(self.repo / "peanuts" / "scripts" / "push-pack.py"), built["pack"],
-            "--game", built["game"], "--dest", "/sdcard/Peanut Roms/Sample Game", "--serial", "SERIAL1",
-        ])
-        dump = {**built, "game": str(self.case), "kind": "dump"}
-        self.assertEqual(self.lib_module.push_command("py", self.repo, dump)[-2:], ["--dest", "/sdcard/Peanut Roms"])
+        self.backend.packBuilt.emit(built)
+        seen = {}
+
+        def to_phone(serial, pack, game, adb_exe, progress):
+            seen.update(serial=serial, pack=pack, game=game)
+            progress({"step": "copy", "done": 5, "total": 10, "speed": 31 * 1048576, "left": 90, "file": "code.bin"})
+            time.sleep(0.3)
+            return {"files": 1, "sent": 10, "took": 1.0}
+
+        toasts = []
+        self.backend.toast.connect(toasts.append)
+        self.backend.setOption("serial", "SERIAL1")
+        try:
+            with mock.patch.object(self.lib_module.transfers, "to_phone", side_effect=to_phone):
+                self.lib.copyToPhone(self.lib._records[0]["id"])
+                self.wait(lambda: self.lib.copying.get("words") == "31 MB/s · 2 min left")
+                self.wait(lambda: self.lib.busy == "")
+        finally:
+            self.backend.toast.disconnect(toasts.append)
+            self.backend.setOption("serial", "")
+        self.assertEqual(seen, {"serial": "SERIAL1", "pack": Path(built["pack"]), "game": Path(built["game"])})
+        self.assertEqual(toasts[-1], "Copied to the phone")
+        self.assertEqual(self.lib.copying, {})
+
+    def test_move_to_the_pc_asks_only_after_the_check(self):
+        moves, t = self.lib.moves, self.lib_module.transfers
+        moved = [{"device": "/sdcard/Peanut Roms/a.nsp", "pc": "x", "size": 15 * 1024 ** 3, "mtime": 5, "sha256": "1", "ok": True},
+                 {"device": "/sdcard/Peanut Roms/b.xci", "pc": "y", "size": 3, "mtime": 6, "sha256": "2", "ok": False}]
+        with mock.patch.object(t, "move_to_pc", return_value=moved) as pull, mock.patch.object(t, "remove", return_value=["/sdcard/Peanut Roms/a.nsp"]) as rm:
+            moves.start("SERIAL1", "dev.nxnative.android.test.peanuts", "the Thor", ["/sdcard/Peanut Roms/a.nsp", "/sdcard/Peanut Roms/b.xci"])
+            self.wait(lambda: bool(moves.state.get("question")))
+            rm.assert_not_called()  # nothing goes from the device before the answer
+            self.assertEqual(moves.state["question"], "Remove 15.0 GB of game files from the Thor? The PC has a checked copy.")
+            self.assertTrue(moves.state["detail"].startswith("b.xci did not check out and stays on the Thor."))
+            self.assertEqual(pull.call_args[0][2], moves.folder())
+            moves.answer(True)
+            self.wait(lambda: rm.called)
+        self.assertEqual(rm.call_args[0], ("SERIAL1", "dev.nxnative.android.test.peanuts", [{"path": "/sdcard/Peanut Roms/a.nsp", "size": 15 * 1024 ** 3, "mtime": 5}]))
+        self.assertEqual(moves.state, {})
 
     def test_packs_built_before_the_library_are_found(self):
         built = self.built(self.case)

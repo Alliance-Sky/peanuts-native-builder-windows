@@ -370,6 +370,20 @@ def _count(n: int, one: str, many: str) -> str:
     return "" if n <= 0 else one if n == 1 else many.format(n)
 
 
+def forget_gone(serial: str, inv: dict) -> list[str]:
+    """Drops the copy records (transfers) of games the app no longer lists. Only after a read in which the app's status was read:
+    a failed read or a missing status.json says nothing about what is gone. serial: the device's own (ro.serialno)."""
+    import transfers
+
+    if inv.get("stale") or not (inv.get("app") or {}).get("version"):
+        return []
+    listed = {g["title_id"] for g in inv.get("games", [])}
+    gone = [tid for tid in transfers.read_records(serial)["games"] if tid.upper() not in listed]
+    for tid in gone:
+        transfers.forget(serial, tid)
+    return gone
+
+
 try:
     from PySide6.QtCore import QObject, QTimer, Slot
 except ImportError:  # read() and describe() need no Qt
@@ -415,6 +429,7 @@ class Watch(QObject):
 
         def work():
             inv = read(transport, package, last)
+            forget_gone(serial, inv)
             return inv, self._findings(inv, ctx)
 
         def then(got) -> None:

@@ -318,7 +318,7 @@ class DevicesTests(unittest.TestCase):
     # -- the window --
 
     def test_the_inventory_fills_the_card_and_the_panel(self):
-        from fake_adb import FolderShell
+        from fake_adb import FolderShell, files
 
         device, folder = Device(self.case), FolderShell(self.case, status=INVENTORY_STATUS, package=RELEASE)
         shell = lambda t, c: device(t, c) if c.split()[0] in ("getprop", "pm") or c.startswith("dumpsys package") else folder(t, c)
@@ -329,14 +329,20 @@ class DevicesTests(unittest.TestCase):
             (self.case / path.lstrip("/")).write_text(text, encoding="utf-8")
         self.hub.deviceReady.connect(self.backend.watch.look)
         self.addCleanup(self.hub.deviceReady.disconnect, self.backend.watch.look)
-        with FakeAdb(self.case, shell=shell):
+        with FakeAdb(self.case, shell=shell) as fake:
             self.look()
             self.wait(lambda: self.hub.extra.get(SERIAL, {}).get("findings") is not None)
-        card = self.card()
+            card, lines = self.card(), self.hub.panel["rows"][0]["lines"]
+            tmp = self.case / ROMS.lstrip("/") / "Copy.nup.tmp"
+            fake.shell = files(fake, other=shell)  # transfers' rm on the folder
+            self.backend.watch.cleanUp(SERIAL)  # after its question: through transfers.remove
+            self.wait(lambda: not tmp.exists() and self.hub.busy == "")
+            self.wait(lambda: not self.card()["leftovers"])  # it looked again
+        self.assertTrue((self.case / ROMS.lstrip("/") / "Game Two [0100000000A20000][v0].nup").exists())
         self.assertEqual([(g["name"], g["state"]) for g in card["games"]], [("Game One", "ready"), ("Game Two", "build")])
         self.assertIn("Built on the PC", card["games"][0]["line"])
         self.assertEqual([(x["name"], x["clean"]) for x in card["leftovers"]], [("Copy.nup.tmp", True)])
-        self.assertEqual(self.hub.panel["rows"][0]["lines"], ["1 game needs a build", "1 MB of leftovers"])
+        self.assertEqual(lines, ["1 game needs a build", "1 MB of leftovers"])
         self.assertEqual(card["line"], "1 game needs a build")
         self.assertEqual(self.saved()[0]["inventory"]["games"][1]["state"], "build")  # kept while it is away
 

@@ -31,7 +31,8 @@ Part of 1.1.
 
 - **How files are sent.** Through the adb server's `sync:` service (`SEND` with the file's time, `STAT`, `LIST`, `RECV`), not the `adb` program ([devices.md](devices.md)). The task shows the speed and the time left.
   - Checked on an AYN Thor (Android 13) on a USB 2 link (`high-speed`): a first client with 64 KiB blocks sent 256 MiB at 16 MiB/s and fetched them at 29 MiB/s, with the right SHA-256 and the PC's file time on the device. On the device, `sha256sum` and `cp -a` of the same file ran above 1 GB/s (the file was still in memory; reading flash is slower).
-  - The client must be at least as fast as `adb push` on the same link; the pull request compares the two. Where the device offers adb's `sendrecv_v2` feature, the client uses it, with its larger blocks and compression.
+  - The client must be at least as fast as `adb push` on the same link. Where the device offers adb's `sendrecv_v2` feature, the client uses it, with zstd compression. It sends many files through one `sync:` connection, and its data goes out in 1 MiB writes.
+  - Checked on an AYN Thor (Android 13), on the same USB 2 link: the client sent a 256 MiB file at 25 to 29 MiB/s, where `adb push` managed 14 to 17 MiB/s. It fetched the file at 34 to 36 MiB/s, as fast as `adb pull`. A 517 MiB pack of 41 files took 26 s for a first copy, where `adb push` of the same folder took 29 s, and 0.2 s when nothing had changed.
 - **Files the PC writes in the app's folder** belong to `shell` with the group `ext_data_rw`, and the app reads and writes them. Save folders made over adb in a test app's folder were used by its games on an AYN Thor.
 - **A pulled cable.** The task waits for the device to come back and carries on, because step 4 picks up the `.tmp`.
 - **Battery.** A copy of more than 1 GB to a device below 20 % that is not charging asks first.

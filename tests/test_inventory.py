@@ -183,6 +183,19 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(inv["games"], last["games"])
         self.assertEqual(inv["read"], last["read"])
 
+    def test_a_game_gone_from_the_device_is_forgotten(self) -> None:
+        import os
+        import transfers
+        from unittest import mock
+
+        with mock.patch.dict(os.environ, {"PEANUTS_BUILDER_DATA": str(self.tmp / "data")}):
+            transfers._write_records(SERIAL, {"games": {A: {"files": {}}, "0100000000990000": {"files": {}}}})
+            inv, _ = self.read()
+            self.assertEqual(inventory.forget_gone(SERIAL, {**inv, "stale": inventory.STALE}), [])  # a failed read forgets nothing
+            self.assertEqual(inventory.forget_gone(SERIAL, {**inv, "app": {}}), [])  # nor one without the app's status
+            self.assertEqual(inventory.forget_gone(SERIAL, inv), ["0100000000990000"])
+            self.assertEqual(list(transfers.read_records(SERIAL)["games"]), [A])
+
     def test_a_pc_update_from_the_library(self) -> None:
         repo = self.tmp / "repo"
         (repo / "dm" / "games" / C).mkdir(parents=True)

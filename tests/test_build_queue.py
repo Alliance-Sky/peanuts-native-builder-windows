@@ -243,6 +243,42 @@ class QueueTests(unittest.TestCase):
             self.backend.packBuilt.disconnect(got.append)
         self.assertEqual([(g["name"], g["app"]) for g in got], [("Wait for it", ONE), ("Dropped meanwhile", TWO)])
 
+    def test_copy_to_the_phone_runs_after_the_build(self):
+        import transfers
+
+        got, calls = [], []
+        self.backend.packBuilt.connect(got.append)
+        no_phones = mock.patch.object(self.backend, "_find_phones", return_value=[])  # turning Copy to the phone on looks for phones
+        no_phones.start()
+        self.addCleanup(no_phones.stop)
+        self.backend.setOption("push", True)
+        try:
+            for outcome in ({"files": 3, "sent": 30, "took": 2.0}, transfers.NoRoom(2254857830, "the AYN Thor")):
+                def to_phone(serial, pack, game, adb_exe, progress, stop, outcome=outcome):
+                    calls.append(pack)
+                    progress({"step": "copy", "done": 10, "total": 30, "speed": 31 * 1048576, "left": 30, "file": "a"})
+                    time.sleep(0.3)
+                    if isinstance(outcome, Exception):
+                        raise outcome
+                    return outcome
+
+                with mock.patch.object(transfers, "to_phone", side_effect=to_phone):
+                    self.drop(self.nup(f"Copied {len(calls)}"))
+                    self.backend.build()
+                    self.wait(lambda: self.backend.progress.get("count") == "31 MB/s · 30 s left")
+                    self.wait(lambda: self.backend.state in ("done", "failed"))
+                if isinstance(outcome, Exception):
+                    self.assertEqual(self.backend.state, "failed")
+                    self.assertEqual(self.backend.problem["advice"], "The pack itself is finished. Needs 2.1 GB more on the AYN Thor.")
+                else:
+                    self.assertEqual((self.backend.state, self.backend.result["pushed"]), ("done", True))
+        finally:
+            self.backend.packBuilt.disconnect(got.append)
+            self.backend.setOption("push", False)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(got), 2)  # the pack is in the library even when the copy failed
+        self.assertFalse(any("--push" in line for line in self.backend.log.lines))
+
     def test_the_list_draws_in_every_state(self):
         window = self.engine.rootObjects()[0]
         q = self.backend.upNext

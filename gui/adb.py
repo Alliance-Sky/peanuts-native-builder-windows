@@ -160,11 +160,38 @@ def shell(serial: str, command: str, timeout: float = 30.0) -> Result:
 
 
 # -- sync: files ------------------------------------------------------------------------------------------------------
+# sendrecv_v2 (SYNC.TXT, file_sync_protocol.h): SND2 + path, then SND2 + mode + flags; RCV2 + path, then RCV2 + flags. The DATA
+# blocks then carry one compressed stream (flag 4: zstd), still at most 64 KiB each. Used only when the server and the device
+# both list the feature; otherwise SEND "path,mode" and RECV as before.
+
+ZSTD = 4
+BATCH = 1024 * 1024  # DATA blocks go out in one write of about this size: far fewer system calls than one per block
+_features: dict[tuple[int, str], set[str]] = {}
+
+try:
+    from compression import zstd as _zstd  # Python 3.14
+except ImportError:  # pragma: no cover - the bundled Python is 3.14
+    _zstd = None
+
+
+def features(serial: str, timeout: float = 10.0) -> set[str]:
+    """What the server and the device both offer (sendrecv_v2, sendrecv_v2_zstd, shell_v2, ...), asked once per device."""
+    key = (port(), serial)
+    if key not in _features:
+        both = set(host(f"host-serial:{serial}:features", timeout).split(","))
+        try:
+            both &= set(host("host:host-features", timeout).split(","))
+        except AdbError:
+            both = set()  # a server too old to say what it offers: the first protocol only
+        _features[key] = both
+    return _features[key]
 
 
 def _sync(serial: str, timeout: float) -> socket.socket:
     s = _connect(timeout)
     try:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4 * BATCH)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 * BATCH)
         _request(s, f"host:transport:{serial}")
         _request(s, "sync:")
     except AdbError:
@@ -181,100 +208,150 @@ def _fail(s: socket.socket, length: int) -> AdbError:
     return AdbError(_exact(s, length).decode("utf-8", "replace"))
 
 
-def _quit(s: socket.socket) -> None:
-    try:
-        _say(s, b"QUIT", value=0)
-    except OSError:
-        pass
-    s.close()
+class Sync:
+    """One sync: connection for many files in a row (no new connection per file). `with adb.Sync(serial) as s: s.push(...)`.
+    compress=False sends and fetches without zstd even where the device offers it."""
 
+    def __init__(self, serial: str, timeout: float = 60.0, compress: bool = True) -> None:
+        offered = features(serial)
+        self.v2 = "sendrecv_v2" in offered
+        self.zstd = self.v2 and compress and _zstd is not None and "sendrecv_v2_zstd" in offered
+        self.s = _sync(serial, timeout)
 
-def stat(serial: str, path: str, timeout: float = 10.0) -> tuple[int, int, int] | None:
-    """(mode, size, mtime) of a device path, None when it is not there."""
-    s = _sync(serial, timeout)
-    try:
-        _say(s, b"STAT", path.encode("utf-8"))
-        answer = _exact(s, 16)
+    def __enter__(self) -> "Sync":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
+
+    def close(self) -> None:
+        try:
+            _say(self.s, b"QUIT", value=0)
+        except OSError:
+            pass
+        self.s.close()
+
+    def stat(self, path: str) -> tuple[int, int, int] | None:
+        """(mode, size, mtime) of a device path, None when it is not there."""
+        _say(self.s, b"STAT", path.encode("utf-8"))
+        answer = _exact(self.s, 16)
         if answer[:4] != b"STAT":
             raise AdbError(f"adb answered {answer[:4]!r} to STAT.")
         mode, size, mtime = struct.unpack("<III", answer[4:])
         return None if mode == 0 else (mode, size, mtime)
-    finally:
-        _quit(s)
 
-
-def listdir(serial: str, path: str, timeout: float = 30.0) -> list[tuple[str, int, int, int]]:
-    """(name, mode, size, mtime) of each entry in a device folder, without . and .."""
-    s = _sync(serial, timeout)
-    found = []
-    try:
-        _say(s, b"LIST", path.encode("utf-8"))
+    def listdir(self, path: str) -> list[tuple[str, int, int, int]]:
+        """(name, mode, size, mtime) of each entry in a device folder, without . and .."""
+        found = []
+        _say(self.s, b"LIST", path.encode("utf-8"))
         while True:
-            head = _exact(s, 20)
+            head = _exact(self.s, 20)
             word = head[:4]
             if word == b"DONE":
                 return found
             if word == b"FAIL":
-                raise _fail(s, struct.unpack("<I", head[4:8])[0])
+                raise _fail(self.s, struct.unpack("<I", head[4:8])[0])
             if word != b"DENT":
                 raise AdbError(f"adb answered {word!r} to LIST.")
             mode, size, mtime, n = struct.unpack("<IIII", head[4:])
-            name = _exact(s, n).decode("utf-8", "replace")
+            name = _exact(self.s, n).decode("utf-8", "replace")
             if name not in (".", ".."):
                 found.append((name, mode, size, mtime))
-    finally:
-        _quit(s)
+
+    def push(self, local: Path, remote: str, mode: int = 0o644, progress: Callable[[int], None] | None = None) -> None:
+        """A PC file to a device path, with the file's own time. progress gets the bytes of the file read so far; it may raise
+        to stop the copy. A stopped or failed copy leaves the device file as adb leaves it: callers copy to a .tmp name and swap."""
+        local = Path(local)
+        s = self.s
+        try:
+            if self.v2:
+                _say(s, b"SND2", remote.encode("utf-8"))
+                s.sendall(b"SND2" + struct.pack("<II", mode, ZSTD if self.zstd else 0))
+            else:
+                _say(s, b"SEND", f"{remote},{mode}".encode("utf-8"))
+            packer = _zstd.ZstdCompressor(level=1) if self.zstd else None
+            out, read = bytearray(), 0
+
+            def put(data: bytes) -> None:
+                for i in range(0, len(data), CHUNK):
+                    part = data[i:i + CHUNK]
+                    out.extend(b"DATA" + struct.pack("<I", len(part)) + part)
+                if len(out) >= BATCH:
+                    s.sendall(out)
+                    out.clear()
+
+            with local.open("rb") as f:
+                while chunk := f.read(CHUNK):
+                    put(packer.compress(chunk) if packer else chunk)
+                    read += len(chunk)
+                    if progress:
+                        progress(read)
+            if packer:
+                put(packer.flush())
+            s.sendall(bytes(out) + b"DONE" + struct.pack("<I", int(local.stat().st_mtime)))
+            answer = _exact(s, 8)
+            if answer[:4] == b"FAIL":
+                raise _fail(s, struct.unpack("<I", answer[4:])[0])
+            if answer[:4] != b"OKAY":
+                raise AdbError(f"adb answered {answer[:4]!r} to SEND.")
+        except OSError as e:
+            raise AdbError(f"The copy to the device broke ({e}).") from e
+
+    def pull(self, remote: str, local: Path, progress: Callable[[int], None] | None = None) -> None:
+        """A device file to the PC. It is written to <local>.part and takes the name only when it is whole. progress gets the
+        bytes written so far; it may raise to stop."""
+        local = Path(local)
+        part = local.with_name(local.name + ".part")
+        s = self.s
+        try:
+            if self.v2:
+                _say(s, b"RCV2", remote.encode("utf-8"))
+                s.sendall(b"RCV2" + struct.pack("<I", ZSTD if self.zstd else 0))
+            else:
+                _say(s, b"RECV", remote.encode("utf-8"))
+            unpacker = _zstd.ZstdDecompressor() if self.zstd else None
+            got = 0
+            with part.open("wb") as f:
+                while True:
+                    head = _exact(s, 8)
+                    word, n = head[:4], struct.unpack("<I", head[4:])[0]
+                    if word == b"DONE":
+                        break
+                    if word == b"FAIL":
+                        raise _fail(s, n)
+                    if word != b"DATA":
+                        raise AdbError(f"adb answered {word!r} to RECV.")
+                    data = _exact(s, n)
+                    if unpacker:
+                        data = unpacker.decompress(data)
+                    f.write(data)
+                    got += len(data)
+                    if progress:
+                        progress(got)
+            os.replace(part, local)
+        finally:
+            part.unlink(missing_ok=True)
+
+
+def stat(serial: str, path: str, timeout: float = 10.0) -> tuple[int, int, int] | None:
+    """(mode, size, mtime) of a device path, None when it is not there."""
+    with Sync(serial, timeout) as s:
+        return s.stat(path)
+
+
+def listdir(serial: str, path: str, timeout: float = 30.0) -> list[tuple[str, int, int, int]]:
+    """(name, mode, size, mtime) of each entry in a device folder, without . and .."""
+    with Sync(serial, timeout) as s:
+        return s.listdir(path)
 
 
 def push(serial: str, local: Path, remote: str, mode: int = 0o644, progress: Callable[[int], None] | None = None, timeout: float = 60.0) -> None:
-    """A PC file to a device path, with the file's own time. progress gets the bytes sent so far. A failed copy leaves the
-    device file as adb leaves it (whole or not there); callers copy to a .tmp name and swap."""
-    local = Path(local)
-    s = _sync(serial, timeout)
-    try:
-        _say(s, b"SEND", f"{remote},{mode}".encode("utf-8"))
-        sent = 0
-        with local.open("rb") as f:
-            while chunk := f.read(CHUNK):
-                _say(s, b"DATA", chunk)
-                sent += len(chunk)
-                if progress:
-                    progress(sent)
-        _say(s, b"DONE", value=int(local.stat().st_mtime))
-        answer = _exact(s, 8)
-        if answer[:4] == b"FAIL":
-            raise _fail(s, struct.unpack("<I", answer[4:])[0])
-        if answer[:4] != b"OKAY":
-            raise AdbError(f"adb answered {answer[:4]!r} to SEND.")
-    except OSError as e:
-        raise AdbError(f"The copy to the device broke ({e}).") from e
-    finally:
-        _quit(s)
+    """One file; see Sync.push. Many files go faster through one Sync."""
+    with Sync(serial, timeout) as s:
+        s.push(local, remote, mode, progress)
 
 
 def pull(serial: str, remote: str, local: Path, progress: Callable[[int], None] | None = None, timeout: float = 60.0) -> None:
-    """A device file to the PC. It is written to <local>.part and takes the name only when it is whole."""
-    local = Path(local)
-    part = local.with_name(local.name + ".part")
-    s = _sync(serial, timeout)
-    try:
-        _say(s, b"RECV", remote.encode("utf-8"))
-        got = 0
-        with part.open("wb") as f:
-            while True:
-                head = _exact(s, 8)
-                word, n = head[:4], struct.unpack("<I", head[4:])[0]
-                if word == b"DONE":
-                    break
-                if word == b"FAIL":
-                    raise _fail(s, n)
-                if word != b"DATA":
-                    raise AdbError(f"adb answered {word!r} to RECV.")
-                f.write(_exact(s, n))
-                got += n
-                if progress:
-                    progress(got)
-        os.replace(part, local)
-    finally:
-        part.unlink(missing_ok=True)
-        _quit(s)
+    """One file; see Sync.pull."""
+    with Sync(serial, timeout) as s:
+        s.pull(remote, local, progress)
