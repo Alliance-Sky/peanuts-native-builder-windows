@@ -1,0 +1,103 @@
+# Developed by @davdxpx
+"""Publishes the release files a workflow run built, from the account gh is signed in to (the owner's), not from GitHub Actions.
+
+    python .github/scripts/publish_release.py <run id>          # check, then publish
+    python .github/scripts/publish_release.py <run id> --dry-run # check and show what would be published
+
+The run must have succeeded and carry the artifact release-<version> (zip, Setup.exe, release.json, release-notes.md,
+release-meta.json). Every file is checked against release.json's SHA-256 before anything is published, the tag must not
+exist yet, and the release points at the commit the run built. Needs the GitHub CLI (gh), signed in.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+FILES = ("PeanutsBuilder-Windows-Portable.zip", "PeanutsBuilder-Setup.exe")
+
+
+class Refused(Exception):
+    pass
+
+
+def gh(*args: str, capture: bool = True) -> str:
+    r = subprocess.run(["gh", *args], capture_output=capture, text=True, encoding="utf-8")
+    if r.returncode != 0:
+        raise Refused(f"gh {' '.join(args[:3])} failed: {(r.stderr or r.stdout or '').strip()}")
+    return r.stdout if capture else ""
+
+
+def sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def check_files(folder: Path) -> tuple[dict, dict]:
+    """(meta, release.json) of a downloaded artifact, after every file matched its SHA-256 in release.json."""
+    meta = json.loads((folder / "release-meta.json").read_text(encoding="utf-8-sig"))
+    info = json.loads((folder / "release.json").read_text(encoding="utf-8-sig"))
+    if meta.get("tag") != f"v{info.get('builder')}":
+        raise Refused(f"release-meta.json's tag {meta.get('tag')} is not release.json's builder {info.get('builder')}")
+    for name in FILES:
+        want = (info.get("files") or {}).get(name)
+        if not want:
+            raise Refused(f"release.json names no SHA-256 for {name}")
+        if not (folder / name).is_file():
+            raise Refused(f"{name} is not in the artifact")
+        if sha256(folder / name) != want:
+            raise Refused(f"{name} does not match its SHA-256 in release.json")
+    if not (folder / "release-notes.md").is_file() or "{" in (folder / "release-notes.md").read_text(encoding="utf-8-sig").split("```")[0]:
+        raise Refused("release-notes.md is missing or still has a {placeholder}")
+    return meta, info
+
+
+def create_command(folder: Path, meta: dict) -> list[str]:
+    return ["release", "create", meta["tag"], "--target", meta["commit"], "--title", meta["title"],
+            "--notes-file", str(folder / "release-notes.md"), *(str(folder / n) for n in (*FILES, "release.json"))]
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("run", help="the workflow run id (its URL ends with it)")
+    ap.add_argument("--dry-run", action="store_true", help="check everything and print the gh command, publish nothing")
+    a = ap.parse_args(argv)
+    try:
+        run = json.loads(gh("run", "view", a.run, "--json", "conclusion,headSha,status"))
+        if run.get("status") != "completed" or run.get("conclusion") != "success":
+            raise Refused(f"run {a.run} is {run.get('status')} / {run.get('conclusion')}, not a success")
+        repo = json.loads(gh("repo", "view", "--json", "nameWithOwner"))["nameWithOwner"]
+        names = [x["name"] for x in json.loads(gh("api", f"repos/{repo}/actions/runs/{a.run}/artifacts"))["artifacts"]
+                 if x["name"].startswith("release-") and not x.get("expired")]
+        if len(names) != 1:
+            raise Refused(f"run {a.run} has {len(names)} release artifacts ({', '.join(names) or 'none'}); it may have expired")
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            gh("run", "download", a.run, "--name", names[0], "--dir", str(folder))
+            meta, info = check_files(folder)
+            if meta.get("commit") != run.get("headSha"):
+                raise Refused(f"release-meta.json's commit {meta.get('commit')} is not the run's {run.get('headSha')}")
+            tags = gh("release", "list", "--limit", "1000", "--json", "tagName", "--jq", ".[].tagName").split()
+            if meta["tag"] in tags:
+                raise Refused(f"{meta['tag']} is released already")
+            cmd = create_command(folder, meta)
+            print(f"{meta['title']}\n  commit {meta['commit'][:8]}, Peanuts Native {info['peanuts']} ({info['upstream']})")
+            if a.dry_run:
+                print("dry run, would run: gh " + " ".join(cmd))
+                return 0
+            print(gh(*cmd).strip())
+            return 0
+    except Refused as e:
+        print(f"Not published: {e}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

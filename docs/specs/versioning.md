@@ -1,7 +1,7 @@
 <!-- Developed by @davdxpx -->
 # Versioning
 
-**What the user gains:** the builder has a version of its own, and every release says which Peanuts Native it builds for: "Peanuts Native Builder 1.0.0, based on Peanuts Native 0.1.11". When Peanuts Native releases a new version, a builder release for it follows by itself.
+**What the user gains:** the builder has a version of its own, and every release says which Peanuts Native it builds for: "Peanuts Native Builder 1.0.0, based on Peanuts Native 0.1.11". When Peanuts Native releases a new version, the files of a builder release for it are built by themselves, and the release follows from the owner's account.
 
 ## Numbers
 
@@ -18,16 +18,18 @@ CI works out the version of a release:
 
 CI writes the result into the bundle's own `VERSION` (`dist/PeanutsBuilder/VERSION`), which `core.builder_version()` reads in the built app. The repository's `VERSION` is not changed by CI.
 
-## When CI builds and when it releases
+## When CI builds, and how a release is published
 
-| Event | Builds and tests | Releases |
+CI never publishes. Every build uploads the artifact `release-<version>`, which holds the zip, Setup.exe, `release.json`, the filled-in `release-notes.md` and `release-meta.json` (tag, title, commit). A release is published from the owner's account with `python .github/scripts/publish_release.py <run id>`. The script checks that the run succeeded, that every file matches its SHA-256 in `release.json`, that the commit is the run's and that the tag is new. Only then does it run `gh release create`. `--dry-run` checks and shows the command.
+
+| Event | Builds and tests | Release files |
 |---|---|---|
-| Pull request | yes, the zip and Setup.exe as workflow artifacts | no |
-| Push to `main` | yes, artifacts | no |
-| Run by hand (`workflow_dispatch`, input `release`, default off) | yes | only with `release` on |
-| Nightly | only when Peanuts Native's latest release is a different version than the one the latest builder release is based on | yes, automatic patch release |
+| Pull request | yes | kept 7 days |
+| Push to `main` | yes | kept 7 days |
+| Run by hand (`workflow_dispatch`, input `release`, default off) | yes | kept 30 days with `release` on, and the run's summary names the publish command |
+| Nightly | only when Peanuts Native's latest release is a different version than the one the latest builder release is based on | kept 30 days, summary as above |
 
-The nightly run reads the base of the latest builder release from its `release.json` (below). Before any 1.0 release exists it treats the latest base as unknown and does not release by itself.
+The nightly run reads the base of the latest builder release from its `release.json` (below).
 
 ## What a release carries
 
@@ -57,6 +59,6 @@ The nightly run reads the base of the latest builder release from its `release.j
 
 ## Done when
 
-- A pull request build, a push build and a by-hand run without `release` build and test but publish nothing; the nightly check skips when the base is unchanged.
+- No run publishes anything; the nightly check skips when the base is unchanged. `tests/test_publish_release.py` covers the publish script's checks.
 - The version rule is a small script with its own test (no release exists, `VERSION` already released, a higher `VERSION` committed, two patch releases in a row).
 - The README's download section names the new title.

@@ -1,0 +1,53 @@
+# Developed by @davdxpx
+import hashlib
+import importlib.util
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+spec = importlib.util.spec_from_file_location("publish_release", Path(__file__).resolve().parents[1] / ".github" / "scripts" / "publish_release.py")
+publish = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(publish)
+
+
+def artifact(folder: Path, notes: str = "**Peanuts Native Builder 1.1.0**\n\n```text\nab  x\n```\n", tag: str = "v1.1.0") -> Path:
+    files = {}
+    for name in publish.FILES:
+        (folder / name).write_bytes(name.encode() * 100)
+        files[name] = hashlib.sha256((folder / name).read_bytes()).hexdigest()
+    (folder / "release.json").write_text(json.dumps({"builder": "1.1.0", "peanuts": "0.1.11", "upstream": "abd711af", "files": files}), encoding="utf-8")
+    (folder / "release-meta.json").write_text(json.dumps({"tag": tag, "title": "Peanuts Native Builder 1.1.0 – based on Peanuts Native 0.1.11",
+                                                          "commit": "c" * 40, "release": True}), encoding="utf-8-sig")
+    (folder / "release-notes.md").write_text(notes, encoding="utf-8")
+    return folder
+
+
+class PublishReleaseTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.dir = Path(tempfile.mkdtemp())
+
+    def test_good_files_give_the_gh_command(self) -> None:
+        meta, info = publish.check_files(artifact(self.dir))
+        cmd = publish.create_command(self.dir, meta)
+        self.assertEqual(cmd[:6], ["release", "create", "v1.1.0", "--target", "c" * 40, "--title"])
+        self.assertEqual([Path(c).name for c in cmd[-3:]], [*publish.FILES, "release.json"])
+        self.assertEqual(info["peanuts"], "0.1.11")
+
+    def test_a_changed_file_is_refused(self) -> None:
+        artifact(self.dir)
+        (self.dir / publish.FILES[0]).write_bytes(b"changed")
+        with self.assertRaisesRegex(publish.Refused, "does not match"):
+            publish.check_files(self.dir)
+
+    def test_a_tag_that_is_not_the_version_is_refused(self) -> None:
+        with self.assertRaisesRegex(publish.Refused, "tag"):
+            publish.check_files(artifact(self.dir, tag="v1.0.9"))
+
+    def test_notes_with_a_placeholder_are_refused(self) -> None:
+        with self.assertRaisesRegex(publish.Refused, "placeholder"):
+            publish.check_files(artifact(self.dir, notes="**Peanuts Native Builder {builder}**\n"))
+
+
+if __name__ == "__main__":
+    unittest.main()
