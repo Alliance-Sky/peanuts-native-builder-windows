@@ -116,7 +116,7 @@ def probe(transport: str, wanted: str = "") -> dict:
         "maker": p.get("ro.product.manufacturer", ""), "android": p.get("ro.build.version.release", ""),
         "gpu": " · ".join(v for v in (p.get("ro.soc.model", ""), p.get("ro.hardware.vulkan", "")) if v),
         "apps": apps, "app": app, "free": free, "whole": whole,
-        "game": bool(app) and control.game_running(transport, app),
+        "game": (bool(app) and control.game_running(transport, app)) or control.game_in_front(transport),  # any Peanuts Native game in front waits too
     }
 
 

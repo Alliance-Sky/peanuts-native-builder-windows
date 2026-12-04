@@ -27,9 +27,9 @@ THOR_WIFI = f"{WIFI}\tdevice product:kalama model:AYN_Thor device:kalama transpo
 class Device:
     """A device's shell: who it is (getprop), its apps and their versions, its storage; the app's own side is test_control's FakeApp."""
 
-    def __init__(self, root: Path, apps: dict[str, str] | None = None, game: bool = False) -> None:
+    def __init__(self, root: Path, apps: dict[str, str] | None = None, game: bool = False, front: str = "") -> None:
         self.apps = {RELEASE: "0.1.11"} if apps is None else apps
-        self.app = FakeApp(root, next(iter(self.apps), RELEASE), game=game)
+        self.app = FakeApp(root, next(iter(self.apps), RELEASE), game=game, front=front)
 
     def __call__(self, transport: str, command: str) -> tuple[str, str, int]:
         words = shlex.split(command)
@@ -208,6 +208,14 @@ class DevicesTests(unittest.TestCase):
             self.wait(lambda: self.hub.busy == "")
         self.assertFalse([r for r in fake.requests if r.startswith("shell:am")])
         self.assertEqual(toasts[-1], "A game is running on the device. Close it first")
+
+    def test_nothing_is_sent_while_another_apps_game_is_in_front(self):
+        with FakeAdb(self.case, shell=Device(self.case, front=f"{TEST}/dev.nxnative.android.GameActivity")) as fake:
+            self.look()
+            self.assertEqual(self.card()["state"], "game")
+            self.hub.openApp(SERIAL)
+            self.wait(lambda: self.hub.busy == "")
+        self.assertFalse([r for r in fake.requests if r.startswith("shell:am")])
 
     def test_open_peanuts_native_on_the_device(self):
         with FakeAdb(self.case, shell=Device(self.case)) as fake:
