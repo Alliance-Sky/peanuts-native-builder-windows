@@ -411,6 +411,9 @@ class Backend(QObject):
         self._load_profiles()
         self._queue = build_queue.BuildQueue(self)
         self.covers.queued = self._queue.pictures
+        import library  # it builds on this module
+
+        self._library = library.Library(self)
 
     # -- what QML reads --
 
@@ -426,6 +429,7 @@ class Backend(QObject):
     busy = Property(str, lambda self: self._busy, notify=busyChanged)  # "": nothing runs; export, check
     log = Property(QObject, lambda self: self._log, constant=True)
     upNext = Property(QObject, lambda self: self._queue, constant=True)
+    library = Property(QObject, lambda self: self._library, constant=True)
 
     def _read_progress(self) -> dict:
         seconds = int(time.monotonic() - self._started) if self._started else 0
@@ -759,7 +763,7 @@ class Backend(QObject):
             if self._result["ready"] and not o["dryRun"]:
                 g = built["game"]
                 self.packBuilt.emit({
-                    "app": g.get("app", ""), "name": g.get("name", ""), "version": g.get("version", ""), "kind": g.get("kind", ""),
+                    "app": g.get("app", ""), "name": g.get("name", ""), "version": g.get("version", ""), "kind": g.get("kind", ""), "dlc": g.get("dlc", 0),
                     "inputs": list(built["inputs"]), "pack": self._result["pack"], "game": self._result.get("game", ""),
                     "options": dict(o), "took": took, "finished": time.strftime("%Y-%m-%dT%H:%M:%S"),
                     "builder": core.builder_version(), "peanuts": self.version,
@@ -1044,6 +1048,7 @@ def make_window(backend: Backend) -> QQmlApplicationEngine:
     engine.addImageProvider("icon", Icons())
     engine.addImageProvider("art", Art())
     engine.addImageProvider("cover", backend.covers)
+    engine.addImageProvider("shelf", sys.modules["library"].Shelf())
     engine.rootContext().setContextProperty("backend", backend)
     engine.load(QUrl.fromLocalFile(str(QML / "Main.qml")))
     return engine

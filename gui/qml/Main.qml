@@ -69,6 +69,13 @@ Window {
             onOutputWanted: output.open()
             onExportWanted: exportTo.open()
         }
+        LibraryPage {
+            objectName: "library"
+            anchors.fill: parent
+            shown: window.page === "library"
+            onBuildWanted: window.page = "build"
+            onFilesWanted: { window.page = "build"; files.open() }
+        }
         GamesPage { anchors.fill: parent; shown: window.page === "games" }
         ToolsPage { anchors.fill: parent; shown: window.page === "tools" }
         SettingsPage {
