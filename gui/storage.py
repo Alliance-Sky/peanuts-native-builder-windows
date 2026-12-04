@@ -10,6 +10,7 @@ Only paths the builder made are listed, by their known names under known places 
   leftovers  a stopped import's <nup>.tmp and .<nup>.tmp.unpack (core.drop_unfinished_import), an icon's <png>.tmp,
              peanuts_cover_* and peanuts_upd_* in the temporary folder, peanuts_keep_* beside the builder's dm/gfx/tools
   logs       logs/ in core.data_dir() (the queue's build logs)
+  saves      saves/ in core.data_dir() (the save backups, docs/plan/saves.md): shown, never deleted here
 Links and junctions are never followed, game files and keys are never touched, and a delete checks every path again against a fresh count.
 """
 from __future__ import annotations
@@ -32,7 +33,7 @@ SHADER_WORK = ("pkg", "work", "ue_shaders")
 TEMP_PREFIXES = ("peanuts_cover_", "peanuts_upd_")
 WORDS = {
     "imports": "Imported game file", "work": "Work files", "packs": "Pack", "caches": "Shader library",
-    "translator": "Shader translator", "leftovers": "Leftover", "logs": "Build logs",
+    "translator": "Shader translator", "leftovers": "Leftover", "logs": "Build logs", "saves": "Save backups",
 }
 
 
@@ -186,6 +187,8 @@ def scan(output: str, data: Path, builder: Path, temp: Path, keep: tuple[str, ..
                 add("leftovers", p)
     if is_dir(data / "logs"):
         add("logs", data / "logs")
+    if is_dir(data / "saves"):
+        add("saves", data / "saves", deletable=False)
     for app in {line["app"] for line in lines if line["app"]}:
         cover = data / "covers" / f"{app}.png"
         if is_file(cover):
@@ -332,7 +335,7 @@ class Storage(QObject):
         for g in games.values():
             g["sizeText"] = gigabytes(g["size"])
         groups = []
-        for kind, title in (("caches", "Caches"), ("leftovers", "Leftovers"), ("logs", "Logs")):
+        for kind, title in (("caches", "Caches"), ("leftovers", "Leftovers"), ("logs", "Logs"), ("saves", "Saves")):
             found = [line for line in lines if line["kind"] == kind or kind == "caches" and line["kind"] == "translator"]
             if found:
                 groups.append({"title": title, "lines": found})

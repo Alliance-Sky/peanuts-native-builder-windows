@@ -180,7 +180,8 @@ Column {
             anchors.right: parent.right
             anchors.rightMargin: 4
             anchors.verticalCenter: parent.verticalCenter
-            implicitWidth: 112
+            implicitWidth: visible ? 112 : 0
+            visible: modelData.kind !== "saves"   // kept by the rule in Settings › Saves, never deleted here
             kind: modelData.deletable ? "soft" : "quiet"
             text: modelData.deletable ? "Delete" : "In the Library"
             enabled: !modelData.deletable || (!section.working && !section.store.blocked)

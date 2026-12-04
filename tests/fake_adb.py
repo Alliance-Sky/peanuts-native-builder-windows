@@ -8,9 +8,10 @@
 - host:version, host:devices-l and host:track-devices-l (fake.set_devices() sends the new list to every tracker);
 - host:transport:<serial>, then shell,v2,raw:<command>: the answer is shell(serial, command) -> (stdout, stderr, exit code);
 - host-serial:<serial>:features and host:host-features (fake.features; set it to "" for a server without sendrecv_v2);
-- sync: STAT, LIST, SEND and SND2 (with the file's time; zstd when asked), RECV and RCV2, QUIT on the folder;
-- files(fake) is a shell handler for the commands gui/transfers.py runs on the folder (cp -a, sha256sum, rm, mv, df, mkdir -p,
-  dumpsys battery); fake.free and fake.battery set what df and dumpsys answer.
+- sync: STAT, LIST, SEND and SND2 (with the file's time; zstd when asked; fake.modes keeps the mode each path was sent with), RECV
+  and RCV2, QUIT on the folder;
+- files(fake) is a shell handler for the commands gui/transfers.py and gui/saves.py run on the folder (cp -a, sha256sum, rm, mv, df,
+  mkdir -p, chmod (fake.modes keeps it), dumpsys battery); fake.free and fake.battery set what df and dumpsys answer.
 fake.requests lists every request in order (host requests, shell commands as "shell:<command>", sync as "sync:<WORD> <path>").
 
 FolderShell(tmp, status=...) is a shell handler that answers from the folder as a device's toybox would: cat, find (names, -path and
@@ -47,6 +48,7 @@ class FakeAdb:
         self.requests: list[str] = []
         self.features = FEATURES
         self.compressed = 0  # files sent or fetched with zstd
+        self.modes: dict[str, int] = {}  # device path -> the mode SEND or chmod gave it
         self.free = 64 * 1024 ** 3  # bytes df gives as available
         self.battery = (100, 2)  # level, status (2 charging, 3 discharging)
         self._trackers: list[socket.socket] = []
@@ -202,9 +204,10 @@ class FakeAdb:
                 conn.sendall(b"DONE" + struct.pack("<IIII", 0, 0, 0, 0))
             elif word in (b"SEND", b"SND2"):
                 if word == b"SND2":
-                    path, (_two, _mode, flags) = arg, struct.unpack("<III", self._exact(conn, 12))
+                    path, (_two, mode, flags) = arg, struct.unpack("<III", self._exact(conn, 12))
                 else:
-                    path, flags = arg.rpartition(",")[0], 0
+                    (path, _, mode), flags = arg.rpartition(","), 0
+                self.modes[path] = int(mode) & 0o7777
                 data = bytearray()
                 while True:
                     w = self._exact(conn, 4)
@@ -260,6 +263,12 @@ def files(fake: FakeAdb, other: Callable[[str, str], tuple[str, str, int]] | Non
             for a in [a for a in args if not a.startswith("-")]:
                 t = fake.path(a)
                 shutil.rmtree(t) if t.is_dir() else t.unlink(missing_ok=True)
+            return "", "", 0
+        if cmd == "chmod":
+            for a in args[1:]:
+                if not fake.path(a).exists():
+                    return "", f"chmod: {a}: No such file or directory\n", 1
+                fake.modes[a] = int(args[0], 8)
             return "", "", 0
         if cmd == "mv":
             a = [a for a in args if not a.startswith("-")]

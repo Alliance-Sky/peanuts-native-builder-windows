@@ -33,7 +33,7 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 PROJECT_URL = f"https://github.com/{core.UPSTREAM_REPO}"
 LINKS = {"releases": core.RELEASES_URL, "project": PROJECT_URL}
 OPTIONS = {"update": "", "anyVersion": False, "forceNup": False, "noShaders": False, "dryRun": False, "push": False, "serial": ""}
-PREFS = {"theme": "System", "motion": "System", "keys": "", "output": "", "jobs": "", "window": "", "onConnect": "Show what it needs"}
+PREFS = {"theme": "System", "motion": "System", "keys": "", "output": "", "jobs": "", "window": "", "onConnect": "Show what it needs", "backupSaves": "on"}
 
 
 def local_paths(urls) -> list[str]:
@@ -431,6 +431,9 @@ class Backend(QObject):
         import inventory
 
         self._watch = inventory.Watch(self)  # reads each device the hub finds ready
+        import saves
+
+        self._saves = saves.Saves(self)  # backs up a device's saves once it settled
         self._hub.deviceReady.connect(self._queue.came)  # tasks waiting for the device start
         self._hub.found.connect(self._queue.found)
 
@@ -453,6 +456,7 @@ class Backend(QObject):
     updates = Property(QObject, lambda self: self._updates, constant=True)
     hub = Property(QObject, lambda self: self._hub, constant=True)
     watch = Property(QObject, lambda self: self._watch, constant=True)
+    saves = Property(QObject, lambda self: self._saves, constant=True)
 
     def _read_progress(self) -> dict:
         seconds = int(time.monotonic() - self._started) if self._started else 0

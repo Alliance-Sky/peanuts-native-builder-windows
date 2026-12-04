@@ -48,6 +48,38 @@ AppPage {
                     onPick: key => backend.setPref("onConnect", key)
                 }
             }
+            Toggle {
+                pic: "copies"
+                title: "Back up saves when a device connects"
+                on: backend.prefs.backupSaves !== "off"
+                onText: "The saves that changed are copied to this PC once the device is read, and again after a game is closed."
+                offText: "A device's save is backed up only before another save is put on it."
+                onFlipped: to => backend.setPref("backupSaves", to ? "on" : "off")
+            }
+        }
+
+        Section { text: "Saves" }
+        Card {
+            width: parent.width
+            pad: 6
+            Setting {
+                live: false
+                pic: "storage"
+                title: "Save backups on this PC"
+                value: backend.saves.summary.words || "Counting"
+            }
+            Setting {
+                live: false
+                pic: "layers"
+                title: "What is kept"
+                value: "Every backup of the last 7 days, then one a day up to 30 days, then one a month. Backups stay on this PC and are never uploaded."
+            }
+            Setting {
+                live: false
+                pic: "game"
+                title: "Going back to a save"
+                value: "Devices › a device › Saves next to a game. The device's own save is backed up before another one replaces it."
+            }
         }
 
         Section { text: "Build" }

@@ -16,6 +16,7 @@ Column {
     signal forgetWanted()
     signal pairWanted()
     signal cleanUpWanted()
+    signal savesWanted(var game)
 
     spacing: 12
 
@@ -106,6 +107,7 @@ Column {
                 warn: modelData.state === "update_app" || modelData.state === "build"
                 title: modelData.name || ""
                 value: (modelData.line || "") + (modelData.action && modelData.state !== "copying" ? (/\.$/.test(modelData.line) ? " " : ". ") + modelData.action : "")
+                trailing: Push { text: "Saves"; kind: "soft"; implicitHeight: 38; Accessible.name: "Saves of " + (modelData.name || ""); onClicked: details.savesWanted(modelData) }
             }
         }
     }

@@ -17,6 +17,7 @@ Only what the builder made:
 - **Caches**: the shader translator and shader libraries the builder keeps. Deleting them is safe; the next build makes them again and takes longer.
 - **Leftovers**: unfinished imports from stopped builds, temporary folders of earlier runs that were not cleaned up.
 - **Logs**: the queue's build logs.
+- **Save backups**: the saves the PC backed up from devices ([../plan/saves.md](../plan/saves.md)). Shown with their size, without a delete: Settings › Saves keeps them by its rule.
 
 Each line shows its size and where it is. Per game: picture, name, and its import and work files. A total at the top: "The builder uses 38.4 GB".
 
