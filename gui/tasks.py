@@ -177,7 +177,8 @@ def entries(p: dict, new_id) -> list[dict]:
 
 def next_steps(rows: list[dict], connected: set[str], now: float) -> tuple[list[str], dict[str, str], dict[str, tuple[str, str]]]:
     """The run rules: one task per device at a time, at most two devices at once, a copy after its build, Tell the app after its
-    copies, nothing for a device that is away and nothing within RECHECK s of finding its game running."""
+    copies, nothing for a device that is away and nothing within RECHECK s of finding its game running. ends: (state, words) for a
+    task that ends, or the changes a copy takes from its finished build (built())."""
     by_id = {r["id"]: r for r in rows}
     busy = {r["serial"] for r in rows if r.get("kind") in DEVICE_KINDS and r["state"] == "running"}
     start, waits, ends = [], {}, {}
@@ -190,11 +191,14 @@ def next_steps(rows: list[dict], connected: set[str], now: float) -> tuple[list[
             if dep is None:
                 ends[r["id"]] = ("skipped", "Not copied: its build was taken off the list")
                 continue
-            if dep["state"] in SETTLED:
-                ends[r["id"]] = built(dep)
+            if dep["state"] not in SETTLED:
+                waits[r["id"]] = "Waits for its build"
                 continue
-            waits[r["id"]] = "Waits for its build"
-            continue
+            got = built(dep)
+            ends[r["id"]] = got
+            if isinstance(got, tuple):
+                continue
+            # not handed over yet (after_build does that): it takes the pack now and may start in this pass
         if r["kind"] == "scan":
             if any(d is not None and d["state"] not in SETTLED and d["id"] not in ends for d in deps):
                 waits[r["id"]] = "After the copies"

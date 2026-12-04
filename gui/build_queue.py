@@ -482,9 +482,12 @@ class BuildQueue(QObject):
             return
         links = self.connected()
         start, waits, ends = tasks.next_steps(self.entries.rows, set(links), time.monotonic())
-        for ident, (state, reason) in ends.items():
-            self._run.append(ident)
-            self.entries.change(ident, state=state, reason=reason)
+        for ident, got in ends.items():
+            if isinstance(got, dict):  # a copy takes its finished build's pack before it starts
+                self.entries.change(ident, **got)
+            else:
+                self._run.append(ident)
+                self.entries.change(ident, state=got[0], reason=got[1])
         for ident, reason in waits.items():
             if self.entries.get(ident)["reason"] != reason:
                 self.entries.change(ident, reason=reason)
