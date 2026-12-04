@@ -696,6 +696,7 @@ class Backend(QObject):
                 output_dir=self._prefs["output"], importer_exe=core.importer_path(), update=str(o["update"]),
                 jobs=self._prefs["jobs"], no_shaders=o["noShaders"], any_version=o["anyVersion"], force_nup=o["forceNup"],
                 dry_run=o["dryRun"], push_adb=o["push"], serial=o["serial"],
+                made_by=f"Peanuts Native Builder {core.builder_version()}".strip(),
             )
         except ValueError as exc:
             self.toast.emit(str(exc))

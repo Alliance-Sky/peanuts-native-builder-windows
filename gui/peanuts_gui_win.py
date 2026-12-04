@@ -497,6 +497,7 @@ def build_command(
     push_adb: bool = False,
     dest: str = "",
     serial: str = "",
+    made_by: str = "",
 ) -> list[str]:
     if not inputs:
         raise ValueError("Select at least one game file, .nup, or folder.")
@@ -541,6 +542,8 @@ def build_command(
         extra += ["-J", str(int(jobs.strip()))]
     if no_shaders:
         extra.append("--no-shaders")
+    if made_by:
+        extra += ["--made-by", made_by]  # pack.tsv's made_by row: the inventory tells the PC's packs from the app's ("app <version>")
     if extra:
         cmd += ["--", *extra]
     return cmd

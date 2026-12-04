@@ -1,0 +1,305 @@
+# Developed by @davdxpx
+"""What is on a device (docs/plan/inventory.md): the app's own view of its games, the packs, the leftovers that waste space, free
+space, saves and the battery. Only reads; nothing on the device changes. No Qt here: read() runs on a thread.
+
+A read is a handful of shell commands, each one batched over every game: the app's status.json (after a status command, never
+while a game runs), one find over the storage, one grep of every pack.tsv, one du of everything measured, one df, the save files'
+stat and dumpsys battery. A read that fails or takes too long gives back the last inventory, marked "Could not read everything".
+"""
+from __future__ import annotations
+
+import re
+import shlex
+import time
+from pathlib import Path, PurePosixPath
+
+import adb
+import control
+import peanuts_gui_win as core
+
+INTERNAL = "/storage/emulated/0"  # not /sdcard: that is a link, and find does not follow it
+DEPTH = 8  # games sat 6 folders deep on an AYN Thor used for play
+GAME_FILES = (".nsp", ".xci", ".nsz", ".xcz")
+PACK_ROWS = ("version", "build", "shaders", "packer", "made_by", "title_id")
+RE_TID = re.compile(r"^[0-9A-Fa-f]{16}$")
+RE_TID_TAG = re.compile(r"\[([0-9A-Fa-f]{16})\]")
+RE_VERSION_TAG = re.compile(r"\[v(\d+)\]")
+STALE = "Could not read everything"
+
+
+def _q(paths) -> str:
+    return " ".join(shlex.quote(p) for p in paths)
+
+
+def _norm(path: str) -> str:
+    """One spelling of a device path: /sdcard and /storage/self/primary are the internal storage's links."""
+    path = re.sub(r"/+", "/", path).rstrip("/") or "/"
+    for link in ("/sdcard", "/storage/self/primary"):
+        if path == link or path.startswith(link + "/"):
+            return INTERNAL + path[len(link):]
+    return path
+
+
+def _tid_of_pack(path: str) -> str:
+    """The game a pack folder belongs to, by its place: <TID>-work/android-pack, packs/<TID> or <build folder>/<TID>/pack."""
+    p = PurePosixPath(path)
+    for part in (p.parent.name.removesuffix("-work"), p.name, p.parent.name):
+        if RE_TID.match(part):
+            return part.upper()
+    return ""
+
+
+class _Clock:
+    def __init__(self, seconds: float) -> None:
+        self.end = time.monotonic() + seconds
+
+    def left(self) -> float:
+        left = self.end - time.monotonic()
+        if left <= 0:
+            raise adb.AdbError("The device took too long to answer.")
+        return left
+
+    def sh(self, serial: str, command: str) -> adb.Result:
+        return adb.shell(serial, command, timeout=self.left())
+
+
+def sd_cards(serial: str) -> list[str]:
+    """/storage/<id> of each SD card or USB stick (everything in /storage but emulated and self)."""
+    return [f"/storage/{name}" for name, mode, _s, _t in adb.listdir(serial, "/storage") if name not in ("emulated", "self") and mode & 0o040000]
+
+
+def search_command(roots: list[str], app_dir: str) -> str:
+    """One find over the storage roots and the app's folder: *.tmp, *-work folders, game files, .nup files and pack.tsv. Android/ at
+    each storage root and hidden folders are skipped; the app's folder is searched on its own, as it sits inside Android/."""
+    prune = " -o ".join([f"-path {shlex.quote(r + '/Android')}" for r in roots] + ["-name '.*'"])
+    names = " -o ".join(["-name '*.tmp'", "-name '*-work'", "-iname '*.nup'", "-name pack.tsv", *[f"-iname '*{e}'" for e in GAME_FILES]])
+    return f"find {_q([*roots, app_dir])} -maxdepth {DEPTH} \\( {prune} \\) -prune -o \\( {names} \\) -print 2>/dev/null"
+
+
+def parse_pack_tsv(text: str) -> dict:
+    info: dict = {"builds": []}
+    for line in text.splitlines():
+        key, _, value = line.partition("\t")
+        if key == "build":
+            info["builds"].append(value)
+        elif key in PACK_ROWS and key not in info:
+            info[key] = value
+    return info
+
+
+def parse_du(text: str) -> dict[str, int]:
+    """{path: bytes} from du -sk."""
+    sizes = {}
+    for line in text.splitlines():
+        kb, _, path = line.partition("\t")
+        if kb.strip().isdigit() and path:
+            sizes[_norm(path)] = int(kb) * 1024
+    return sizes
+
+
+def parse_df(text: str, paths: list[str]) -> list[dict]:
+    """[{path, size, free}] from df -k of the paths, in their order (one line each after the header)."""
+    rows = [line.split() for line in text.splitlines()[1:] if len(line.split()) >= 6]
+    return [{"path": p, "size": int(r[1]) * 1024, "free": int(r[3]) * 1024} for p, r in zip(paths, rows) if r[1].isdigit() and r[3].isdigit()]
+
+
+def parse_battery(text: str) -> dict:
+    values = dict(line.strip().split(": ", 1) for line in text.splitlines() if ": " in line)
+    level = int(values["level"]) if values.get("level", "").isdigit() else None
+    charging = values.get("status") == "2" or any(values.get(f"{k} powered") == "true" for k in ("AC", "USB", "Wireless"))
+    return {"level": level, "charging": charging}
+
+
+def read(serial: str, package: str, last: dict | None = None, timeout: float = 30.0) -> dict:
+    """The device's inventory for one app. On a failure or after timeout seconds: last (or an empty inventory), marked stale."""
+    try:
+        return _read(serial, package, _Clock(timeout))
+    except adb.AdbError as e:
+        return {**(last or {"serial": serial, "package": package, "games": [], "leftovers": []}), "stale": STALE, "why": str(e)}
+
+
+def _read(serial: str, package: str, clock: _Clock) -> dict:
+    app_dir = control.app_dir(package)
+    inv: dict = {"serial": serial, "package": package, "read": time.time(), "stale": "", "note": ""}
+
+    # the app's own view; while a game runs nothing is sent and the file is read as it is
+    running = control.game_running(serial, package)
+    if not running:
+        try:
+            control.send(serial, package, "status", timeout=min(30.0, clock.left()))
+        except control.GameRunning:
+            running = True
+    status = control.read_status(serial, package)
+    inv["running"] = running or bool((status or {}).get("game", {}).get("running"))
+    if status is None:
+        inv["note"] = "A game is running and the app has not written its status yet" if running else "The app wrote no status"
+        status = {}
+    app = status.get("app") or {}
+    inv["app"] = {k: app.get(k) for k in ("version", "commit", "keys", "firmware", "folders")}
+    rows = [r for r in status.get("library") or [] if isinstance(r, dict) and r.get("title_id")]
+
+    # the search, and every pack.tsv it finds or the app names
+    roots = [INTERNAL, *sd_cards(serial)]
+    found = [_norm(p) for p in clock.sh(serial, search_command(roots, app_dir)).out.splitlines() if p.strip()]
+    packs = sorted({_norm(str(PurePosixPath(p).parent)) for p in found if p.endswith("/pack.tsv")} | {_norm(r["pack"]) for r in rows if r.get("pack")})
+    tsv: dict[str, dict] = {}
+    if packs:
+        text = clock.sh(serial, f"grep -H '' {_q(p + '/pack.tsv' for p in packs)} 2>/dev/null").out
+        lines: dict[str, list[str]] = {p: [] for p in packs}
+        for line in text.splitlines():
+            for p in packs:
+                if line.startswith(p + "/pack.tsv:"):
+                    lines[p].append(line[len(p) + 10:])
+                    break
+        tsv = {p: parse_pack_tsv("\n".join(v)) for p, v in lines.items() if v}
+
+    # games, as the app lists them
+    games = []
+    for r in rows:
+        pack = _norm(r["pack"]) if r.get("pack") else ""
+        info = tsv.get(pack, {})
+        m = RE_VERSION_TAG.search(r.get("game") or "")
+        version = info.get("version") or (m[1] if m else "")
+        games.append({
+            "title_id": r["title_id"].upper(), "name": r.get("name") or r["title_id"], "app_state": r.get("state") or "",
+            "game": _norm(r["game"]) if r.get("game") else "", "pack": pack, "pack_info": info,
+            "version": int(version) if str(version).isdigit() else None,
+        })
+    inv["games"] = games
+    inv["leftovers"] = leftovers(found, games, tsv, app, app_dir)
+
+    # sizes, space, saves, battery
+    measure = sorted({g[k] for g in games for k in ("game", "pack") if g[k]} | {x["path"] for x in inv["leftovers"]})
+    sizes = parse_du(clock.sh(serial, f"du -sk {_q(measure)} 2>/dev/null").out) if measure else {}
+    for g in games:
+        g["sizes"] = {k: sizes.get(g[k]) for k in ("game", "pack")}
+    for x in inv["leftovers"]:
+        x["size"] = sizes.get(x["path"])
+    inv["space"] = parse_df(clock.sh(serial, f"df -k {_q(roots)}").out, roots)
+    saves: dict[str, dict] = {}
+    for line in clock.sh(serial, f"find {shlex.quote(app_dir + '/saves')} -type f -exec stat -c '%Y %s %n' {{}} + 2>/dev/null").out.splitlines():
+        parts = line.split(" ", 2)
+        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
+            tid = parts[2][len(app_dir) + 7:].split("/", 1)[0].upper()
+            s = saves.setdefault(tid, {"size": 0, "time": 0})
+            s["size"] += int(parts[1])
+            s["time"] = max(s["time"], int(parts[0]))
+    for g in games:
+        g["save"] = saves.get(g["title_id"])
+    inv["battery"] = parse_battery(clock.sh(serial, "dumpsys battery").out)
+    return inv
+
+
+def leftovers(found: list[str], games: list[dict], tsv: dict[str, dict], app: dict, app_dir: str) -> list[dict]:
+    """What wastes space: [{path, kind, title_id, action}]. kind tmp, orphan or second goes with Clean up; kind game (game files next
+    to a game the app says is ready) goes with Move to the PC, never with Clean up."""
+    out: list[dict] = []
+    game_dir = _norm(((app.get("folders") or {}).get("game") or {}).get("path") or "")
+    managed = [d for d in (game_dir, app_dir) if d]
+    for p in found:
+        if p.endswith(".tmp") and any(p.startswith(d + "/") for d in managed):
+            out.append({"path": p, "kind": "tmp", "title_id": "", "action": "clean"})
+
+    # a <TID>-work folder whose game is gone: no game of that title beside it, in the app's list or found
+    beside = {(str(PurePosixPath(g["game"]).parent), g["title_id"]) for g in games if g["game"]}
+    for p in found:
+        if p.lower().endswith((".nup", *GAME_FILES)):
+            for tid in RE_TID_TAG.findall(PurePosixPath(p).name):
+                beside.add((str(PurePosixPath(p).parent), tid.upper()))
+    for p in found:
+        name = PurePosixPath(p).name
+        if name.endswith("-work") and RE_TID.match(name[:-5]) and (str(PurePosixPath(p).parent), name[:-5].upper()) not in beside:
+            out.append({"path": p, "kind": "orphan", "title_id": name[:-5].upper(), "action": "clean"})
+    orphaned = [x["path"] + "/" for x in out if x["kind"] == "orphan"]
+
+    # a second pack of a game whose pack the app names
+    used = {g["title_id"]: g["pack"] for g in games if g["pack"]}
+    for p in tsv:
+        tid = (tsv[p].get("title_id") or _tid_of_pack(p)).upper()
+        if tid in used and p != used[tid] and not any((p + "/").startswith(o) for o in orphaned):
+            out.append({"path": p, "kind": "second", "title_id": tid, "action": "clean"})
+
+    # game files next to a ready game: moved to the PC, not deleted
+    ready: dict[str, set[str]] = {}
+    for g in games:
+        if g["game"] and g["app_state"] == "ready":
+            ready.setdefault(str(PurePosixPath(g["game"]).parent), set()).add(g["title_id"])
+    folders: dict[str, set[str]] = {}  # every game the app lists in a folder: an untagged file belongs to the folder's only game
+    for g in games:
+        if g["game"]:
+            folders.setdefault(str(PurePosixPath(g["game"]).parent), set()).add(g["title_id"])
+    for p in found:
+        folder, name = str(PurePosixPath(p).parent), PurePosixPath(p).name
+        tags = {t.upper() for t in RE_TID_TAG.findall(name)} or (folders.get(folder, set()) if len(folders.get(folder, ())) == 1 else set())
+        owner = tags & ready.get(folder, set())
+        if name.lower().endswith(GAME_FILES) and owner:
+            out.append({"path": p, "kind": "game", "title_id": owner.pop(), "action": "move"})
+    return out
+
+
+# ---- The state of each game ----
+
+STATES = {  # key: (what the row says, what the user can do)
+    "copying": ("Copying", "Stop"),
+    "update_app": ("Update the app first", "Update Peanuts Native on the device"),
+    "build": ("Needs a build", "Build and copy"),
+    "building": ("Building on the device", ""),
+    "update_pc": ("Update on the PC", "Build and copy the update"),
+    "newer": ("A newer build is possible", "Build and copy"),
+    "ready": ("Ready", ""),
+    "device_only": ("Only the device can build it", "Copy the game"),
+}
+
+
+def chain(repo_dir: Path) -> str:
+    """DMSH_VK_CHAIN of the bundled Peanuts Native: the shader library folder (shaders/v-<chain>) a pack built now gets."""
+    try:
+        m = re.search(r'#define DMSH_VK_CHAIN "([0-9a-f]+)"', (repo_dir / "dm" / "gfx" / "nvn" / "dmsh_chain_vk.h").read_text(encoding="utf-8"))
+    except OSError:
+        return ""
+    return m[1] if m else ""
+
+
+def pc_versions(records: list[dict], repo_dir: Path) -> dict[str, int]:
+    """{title ID: the newest update number the PC has a pack of}, from the library's records."""
+    newest: dict[str, int] = {}
+    for r in records:
+        app, label = (r.get("app") or "").upper(), r.get("version") or ""
+        numbers = {v: n for n, v in core.profile_builds(repo_dir, app).items()}
+        n = numbers.get(label) or (int(label[1:]) if label[:1] == "v" and label[1:].isdigit() else None)
+        if app and n is not None and Path(r.get("pack") or "").is_dir():
+            newest[app] = max(newest.get(app, 0), n)
+    return newest
+
+
+def state(game: dict, inv: dict, peanuts: str, packer: str, shader_chain: str, pc: dict[str, int], phone_only: str = "", copying: bool = False) -> dict:
+    """The first state of the spec's table that fits: {state, label, action, why}. The app's build always wins over what the PC thinks."""
+    app = inv.get("app") or {}
+
+    def say(key: str, why: str = "") -> dict:
+        label, action = STATES[key]
+        return {"state": key, "label": label, "action": action, "why": why}
+
+    if copying:
+        return say("copying")
+    if peanuts and app.get("version") and app["version"] != peanuts:
+        return say("update_app", f"The device has Peanuts Native {app['version']}, the PC builds for {peanuts}")
+    if phone_only and game["app_state"] != "ready":
+        need = "" if app.get("keys") and app.get("firmware") else " Add prod.keys and the firmware in the app first."
+        return say("device_only", phone_only + need)
+    if game["app_state"] == "building":
+        return say("building")
+    if game["app_state"] != "ready":
+        return say("build", "No pack yet" if not game["pack"] else "The pack does not start this game")
+    if not phone_only and game["version"] is not None and pc.get(game["title_id"], -1) > game["version"]:
+        return say("update_pc")
+    info = game["pack_info"]
+    lib = re.search(r"v-([0-9a-f]+)", info.get("shaders") or "")
+    if not phone_only and info and ((packer and info.get("packer") and not packer.startswith(info["packer"]) and not info["packer"].startswith(packer))
+                                    or (shader_chain and lib and lib[1] != shader_chain)):
+        return say("newer", "The game runs as it is")
+    return say("ready")
+
+
+def made_on_pc(game: dict) -> bool:
+    return (game.get("pack_info") or {}).get("made_by", "").startswith("Peanuts Native Builder")
