@@ -11,6 +11,7 @@ Backup, restore and taking a save to another device are part of 1.2. Continuing 
 - **A save folder picked in the app** (Folders upstream) is somewhere else, and `status.json` does not name it yet. Those games show "Save in a folder you picked: not backed up" until the app reports that folder ([app-additions.md](app-additions.md)).
 - **Each app has its own saves.** The PC looks after the saves of the app the device card follows.
 - **adb reaches them.** adb's shell can read and write the app's folder in `Android/data` (checked on an AYN Thor, Android 13), and games used save folders that were copied there over adb.
+- **Unless the app closed a save to adb.** adb's shell reads the app's files through their group. A save folder that lost its setgid bit holds files of the app's own group, which adb may not read (seen on an AYN Thor). Such a game shows that its save cannot be backed up, the other games are backed up as usual, and no save is put in its place, since its own could not be backed up first.
 
 ## Backup
 

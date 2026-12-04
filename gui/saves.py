@@ -48,6 +48,11 @@ class AppBuilding(SaveError):
     """The app builds a game on the device: nothing is backed up or put back until it is done."""
 
 
+class Unreadable(SaveError):
+    """adb may not read a file of the save: the app wrote it with its own group, in a folder without the setgid bit (seen on an AYN
+    Thor). The PC cannot change that without writing on the device: the save is not backed up, and nothing is put in its place."""
+
+
 # ---- The store ----
 
 
@@ -223,9 +228,11 @@ def has_save(transport: str, package: str, title_id: str) -> bool:
         return bool(_files(sync, package, _parts(sync, package).get(title_id.upper(), [])))
 
 
-def backup(transport: str, package: str, title_ids: list[str] | None = None, why: str = "") -> list[dict]:
+def backup(transport: str, package: str, title_ids: list[str] | None = None, why: str = "", left: dict | None = None) -> list[dict]:
     """See the module's text. Raises control.GameRunning while a game runs and AppBuilding while the app builds, before anything is read.
-    A game whose save is in a folder picked in the app is left out. Returns the new backups (a save as it was at the last backup makes none)."""
+    A game whose save is in a folder picked in the app is left out, and so is one adb may not read: left (when given) gets {title_id: why}.
+    Returns the new backups (a save as it was at the last backup makes none)."""
+    left = {} if left is None else left
     with _lock:
         status = _ready(transport, package)
         serial, skip, root = serial_of(transport), picked(status), saves_dir(package)
@@ -237,7 +244,11 @@ def backup(transport: str, package: str, title_ids: list[str] | None = None, why
                     continue
                 files = _files(sync, package, names)
                 if files:
-                    rec = _backup_one(transport, sync, root, serial, package, tid, files, why)
+                    try:
+                        rec = _backup_one(transport, sync, root, serial, package, tid, files, why)
+                    except Unreadable as e:  # the other games are still backed up
+                        left[tid] = str(e)
+                        continue
                     if rec:
                         made.append(rec)
         return made
@@ -255,11 +266,15 @@ def _backup_one(transport: str, sync: adb.Sync, root: str, serial: str, package:
     shas = {p: known[p]["sha256"] for p, v in files.items() if p in known and (known[p]["size"], known[p]["time"]) == v}
     ask = [p for p in files if p not in shas]
     theirs = transfers._sha_on_device(transport, [f"{root}/{p}" for p in ask])
+    missing = [p for p in ask if f"{root}/{p}" not in theirs]
+    if missing:
+        said = adb.shell(transport, shlex.join(["sha256sum", f"{root}/{missing[0]}"])).err
+        if "Permission denied" in said:
+            raise Unreadable(f"adb may not read {missing[0]} on the device (Permission denied)")
+        raise SaveError(f"{missing[0]} could not be read on the device")
     objects().mkdir(parents=True, exist_ok=True)
     for p in ask:
-        sha = theirs.get(f"{root}/{p}")
-        if not sha:
-            raise SaveError(f"{p} could not be read on the device")
+        sha = theirs[f"{root}/{p}"]
         obj = objects() / sha
         if not obj.is_file():
             new = obj.with_name(sha + ".new")
@@ -318,7 +333,10 @@ def put(transport: str, package: str, title_id: str, backup_: dict | str) -> dic
         if stuck:
             raise SaveError("The app did not finish its last change to this save. Start the game once on the device, then try again")
 
-        before = backup(transport, package, [tid], why="before")  # the device's save first: if that fails, nothing is put
+        left: dict = {}
+        before = backup(transport, package, [tid], why="before", left=left)  # the device's save first: if that fails, nothing is put
+        if tid in left:
+            raise SaveError(f"The device's save could not be backed up first, so nothing was put on it. {left[tid]}")
 
         tmps = [f"{root}/{part}.tmp" for part in parts]
         dirs = set(tmps)  # every folder the copy makes, each given the app's mode
@@ -395,6 +413,7 @@ class Saves(QObject):
         self.working: set[str] = set()  # devices with a backup or a restore running
         self.waiting: set[str] = set()  # devices whose backup waits for the app's build to end (tried again at each read of the device)
         self.picked: dict[str, set[str]] = {}  # serial -> games whose save is in a folder picked in the app
+        self.unreadable: dict[str, dict[str, str]] = {}  # serial -> {title_id: why}: saves adb may not read
         self._summary: dict = {}
         self._busy = ""
         self.hub.settled.connect(self.settled)
@@ -420,8 +439,9 @@ class Saves(QObject):
         self.working.add(serial)
 
         def work():
-            made = backup(transport, package)
-            return made, picked(control.read_status(transport, package) or {})
+            left: dict = {}
+            made = backup(transport, package, left=left)
+            return made, picked(control.read_status(transport, package) or {}), left
 
         def then(got) -> None:
             self.working.discard(serial)
@@ -432,7 +452,7 @@ class Saves(QObject):
                 self.b.log.add(f"[ERROR] Save backup of {self.hub.records.get(serial, {}).get('name', serial)}: {got}")
             else:
                 self.waiting.discard(serial)
-                self.picked[serial] = got[1]
+                self.picked[serial], self.unreadable[serial] = got[1], got[2]
             self.count()
 
         self.b._work(work, then)
@@ -451,12 +471,14 @@ class Saves(QObject):
 
     @Slot(str, str, result="QVariantMap")
     def forGame(self, serial: str, title_id: str) -> dict:
-        """The Saves list of a game on a device: {"rows": [{id, title, value, why}], "picked": the save is in a folder picked in the app}.
+        """The Saves list of a game on a device: {"rows": [{id, title, value, why}], "picked": the save is in a folder picked in the app,
+        "unreadable": why adb may not read the device's save ("" when it can)}.
         shortcut: reads the game's backup records on the window's thread (a few small files); move it to a thread if a game gets hundreds."""
         rows = [{"id": b["id"], "title": f"{when(b['changed'])}, {b['device']}",
                  "value": f"{size_words(b['size'])} · {b['count']} file{'s' if b['count'] != 1 else ''}" + (" · Kept before a save was put on it" if b["why"] == "before" else "")}
                 for b in backups(title_id)]
-        return {"rows": rows, "picked": title_id.upper() in self.picked.get(serial, set())}
+        return {"rows": rows, "picked": title_id.upper() in self.picked.get(serial, set()),
+                "unreadable": self.unreadable.get(serial, {}).get(title_id.upper(), "")}
 
     @Slot(str, str, str, str, result=str)
     def ask(self, serial: str, title_id: str, game: str, ident: str) -> str:
