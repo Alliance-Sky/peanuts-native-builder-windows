@@ -23,6 +23,7 @@ from PySide6.QtSvg import QSvgRenderer
 
 import build_queue
 import peanuts_gui_win as core
+import selfupdate
 import storage
 
 QML = Path(__file__).resolve().parent / "qml"
@@ -422,6 +423,7 @@ class Backend(QObject):
         import library  # it builds on this module
 
         self._library = library.Library(self)
+        self._updates = selfupdate.Updates(self)
 
     # -- what QML reads --
 
@@ -439,6 +441,7 @@ class Backend(QObject):
     upNext = Property(QObject, lambda self: self._queue, constant=True)
     library = Property(QObject, lambda self: self._library, constant=True)
     storage = Property(QObject, lambda self: self._storage, constant=True)
+    updates = Property(QObject, lambda self: self._updates, constant=True)
 
     def _read_progress(self) -> dict:
         seconds = int(time.monotonic() - self._started) if self._started else 0
@@ -1076,6 +1079,8 @@ def run() -> int:
 
     title_bar()
     window.colorChanged.connect(title_bar)
+    backend._updates.leave.connect(window.close)
+    backend._updates.startup()
     backend.finished.connect(lambda: window.alert(0))  # the taskbar button lights up when the window is not in front
     if QGuiApplication.platformName() == "windows":
         backend.upNext.taskbar = build_queue.Taskbar(int(window.winId()))

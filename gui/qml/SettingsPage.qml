@@ -65,7 +65,9 @@ AppPage {
         }
 
         side: [
-            Section { text: "About"; first: true },
+            Section { text: "Updates"; first: true },
+            UpdateSettings { width: parent.width },
+            Section { text: "About" },
             Card {
                 width: parent.width
                 pad: 6

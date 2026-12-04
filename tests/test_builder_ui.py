@@ -140,6 +140,15 @@ class WindowTests(unittest.TestCase):
             for state in ("empty", "reading", "ready", "building", "done", "failed"):
                 self.backend._set("state", state)
                 window.grabWindow()
+            up = self.backend.updates
+            up._release = {"builder": "9.0.1", "peanuts": "0.1.12", "upstream": "abd711af", "files": {}}
+            for state, message in (("ready", ""), ("waiting", ""), ("downloading", ""), ("unpacking", ""), ("failed", "It did not work."), ("", "")):
+                up._done, up._total = 12 << 20, 210 << 20
+                up._set(state, message)
+                window.setProperty("page", "settings")
+                window.grabWindow()
+                window.setProperty("page", "build")
+                window.grabWindow()
             for page in ("games", "tools", "settings", "build"):
                 if page != "tools":  # opening it runs the tool check
                     window.setProperty("page", page)

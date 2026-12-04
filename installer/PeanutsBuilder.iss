@@ -31,3 +31,5 @@ Name: "{autodesktop}\Peanuts Native Builder"; Filename: "{app}\PeanutsBuilder.ex
 
 [Run]
 Filename: "{app}\PeanutsBuilder.exe"; Description: "Launch Peanuts Native Builder"; Flags: nowait postinstall skipifsilent
+; an update from the builder installs silently and starts the builder again
+Filename: "{app}\PeanutsBuilder.exe"; Flags: nowait; Check: WizardSilent
