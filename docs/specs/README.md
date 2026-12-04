@@ -10,6 +10,7 @@ The builder becomes the central place to build Peanuts Native packs on a Windows
 | [library.md](library.md) | Every pack you built in one place, with the version it was built with, whether it is out of date, and a button to copy it to the phone or build it again. |
 | [self-update.md](self-update.md) | The builder notices a new version, downloads it, checks it and installs it. |
 | [storage.md](storage.md) | See what the builder's imports, work folders and caches take on disk, and free it with one click. |
+| [tasks.md](tasks.md) | 1.1: **Bring it up to date** builds what a device is missing once and copies it to every device that needs it, from one list. |
 
 Each spec is one pull request. What comes after 1.0, with devices at the centre, is in [../plan](../plan/README.md). Not planned yet: profile and mod kits like the app, winget, more languages.
 

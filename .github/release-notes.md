@@ -13,6 +13,15 @@ Windows 10 or 11, 64-bit. The space a game needs is shown before a build starts.
 
 The files are not signed. If Windows says "Windows protected your PC", choose **More info**, then **Run anyway**.
 
+## New in 1.1
+
+| Bring a device up to date | Builds and copies in one list |
+|---|---|
+| ![The plan for two devices](https://raw.githubusercontent.com/davdxpx/peanuts-native-builder-windows/main/docs/builder-plan.png) | ![Tasks: a build, copies beside it and a device that waits](https://raw.githubusercontent.com/davdxpx/peanuts-native-builder-windows/main/docs/builder-tasks.png) |
+
+- **Bring it up to date.** One button on a device, or **Bring all devices up to date**, makes a plan from what each device has: which games need a build, which only a copy, what does not fit, and how long it takes. You tick what you want and press **Start**. Each game is built once, however many devices need it, and copied to each of them.
+- **Tasks.** **Up next** is now **Tasks**: builds and device work in one list. Copies run beside the build, two devices at a time. A device that is not plugged in, or whose game is running, waits its turn, and the app on it is told to look for the new games when the copies are done. Clean-ups and moves to the PC take only what you ticked, and only while it is still as it was.
+
 ## New in 1.0
 
 | Several games in a row | Every pack you built |
@@ -33,7 +42,7 @@ The look of Peanuts Native, the game shown before the build and the step-by-step
 
 ## Three steps
 
-1. Drop your game files on the window (or **Choose files**). Several games go into **Up next**.
+1. Drop your game files on the window (or **Choose files**). Several games go into **Tasks**.
 2. Check what it says about the game, then **Build**.
 3. Copy the pack to the phone, or export it. Later, find it again in **Library**.
 

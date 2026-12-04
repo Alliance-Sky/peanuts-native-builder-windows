@@ -6,15 +6,16 @@ Standalone Windows desktop builder for [Peanuts Native](https://github.com/igawa
 |---|---|---|
 | ![The start in the light look](docs/builder-start.png) | ![A game recognised from its files](docs/builder-ready.png) | ![A build with its steps](docs/builder-building.png) |
 
-| Several games in a row | Every pack you built |
-|---|---|
-| ![Up next: one game built, one building, two waiting](docs/builder-queue.png) | ![The library with a pack's details](docs/builder-library.png) |
+| Bring a device up to date | Builds and copies in one list | Every pack you built |
+|---|---|---|
+| ![The plan for two devices, with sizes, times and ticks](docs/builder-plan.png) | ![Tasks: a build, copies beside it and a device that waits](docs/builder-tasks.png) | ![The library with a pack's details](docs/builder-library.png) |
 
 ## Features
 - **Drop a game, see the game**: drop `.nsp`, `.xci`, `.nsz`, `.xcz` or `.nup` files or a dump folder on the window. It shows the game's picture, version and DLC, and says before the build whether this version is supported, whether it has to be built on the device, and whether there is enough space.
 - **Zero manual setup**: Bundles Python 3.14, Capstone 5, `lz4`, `zbic`, `spirv-val`, .NET 10 runtime, `nximport_cli.exe`, `adb`, and the locked shader translator.
 - **The look of Peanuts Native**: its colours by day and by night, its icons, its drifting peanuts, and the peanut that cracks open while a build runs. Light, Dark or the Windows setting. Motion follows Windows' animation setting and can be reduced.
-- **Several games in a row**: drop several games, or a folder of them, and they build one after another in **Up next**, each with its own log, the taskbar showing the progress, and the list kept across a restart.
+- **Several games in a row**: drop several games, or a folder of them, and they build one after another in **Tasks**, each with its own log, the taskbar showing the progress, and the list kept across a restart.
+- **Bring it up to date**: one button on a device, or on all of them, makes a plan from what each device has: what to build, what to copy, what fits and how long it takes. Each game is built once and copied to every device that needs it, two devices at a time, beside the build. Tasks for a device that is away wait until it is plugged in, tasks for a device whose game is running wait until it is closed, and the app is told to look for the new games.
 - **Library**: every pack you built, with the builder and Peanuts Native that made it, its size, and whether it is out of date. Copy it to the phone, export it or build it again from its card.
 - **To the phone**: copy the pack over USB debugging after the build, or export a ready folder to the phone or an SD card.
 - **Storage**: **Tools › Storage** shows what the builder's own files take on disk and frees them with one click. Your game files and `prod.keys` are never touched.

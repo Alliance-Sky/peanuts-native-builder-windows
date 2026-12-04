@@ -556,7 +556,7 @@ AppPage {
                 width: parent.width
                 style: "body"
                 color: Look.text2
-                text: (backend.upNext.waiting === 1 ? "1 more game waits" : backend.upNext.waiting + " more games wait") + ". Finished parts are kept."
+                text: (backend.upNext.waiting === 1 ? "1 more task waits" : backend.upNext.waiting + " more tasks wait") + ". Finished parts are kept."
             }
             Flow {
                 width: parent.width

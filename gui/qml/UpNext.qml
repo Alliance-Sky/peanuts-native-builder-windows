@@ -2,7 +2,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 
-// The games that build one after another: the summary of the last run, the games still waiting from the last time, and the list.
+// Tasks: builds one after another and device work beside them; the summary of the last run, what still waits from the last time, and the list.
 Column {
     id: list
 
@@ -67,14 +67,14 @@ Column {
         width: parent.width
         visible: queue.restoredCount > 0 && queue.waiting > 0 && !queue.isRunning
         bad: false
-        title: queue.waiting === 1 ? "1 game is still waiting" : queue.waiting + " games are still waiting"
+        title: queue.waiting === 1 ? "1 task is still waiting" : queue.waiting + " tasks are still waiting"
         advice: "They start when you say so."
         Push { text: "Start"; kind: "primary"; pic: "build"; enabled: list.idle; onClicked: queue.start() }
         Push { text: "Clear"; kind: "soft"; onClicked: queue.clearWaiting() }
     }
 
     // ---- The list ----
-    Section { text: "Up next"; visible: rows.visible }
+    Section { text: "Tasks"; visible: rows.visible }
     Card {
         id: rows
         width: parent.width
@@ -88,15 +88,16 @@ Column {
                 required property var entry
                 required property int index
                 readonly property bool waits: entry.state === "waiting"
-                readonly property bool over: ["ready", "copied", "stopped", "failed", "skipped"].indexOf(entry.state) >= 0
-                readonly property bool now: entry.state === "building" && backend.state === "building" && queue.building === entry.id
+                readonly property bool over: ["ready", "copied", "done", "stopped", "failed", "skipped"].indexOf(entry.state) >= 0
+                readonly property bool device: entry.kind !== undefined && entry.kind !== "build"
+                readonly property bool now: entry.state === "running" || entry.state === "building" && backend.state === "building" && queue.building === entry.id
 
                 width: parent.width
                 implicitHeight: 64
                 radius: 14
-                live: waits || over
-                text: entry.name + ", " + list.stateWords(entry, now)
-                onClicked: if (over && list.idle) queue.openEntry(entry.id)
+                live: waits || over && !device
+                text: entry.name + ", " + (device ? entry.doing + ", " : "") + list.stateWords(entry, now)
+                onClicked: if (over && !device && list.idle) queue.openEntry(entry.id)
                 Keys.onPressed: event => {
                     if (!(event.modifiers & Qt.AltModifier) || !waits)
                         return
@@ -106,7 +107,8 @@ Column {
                 Keys.onDeletePressed: if (waits) queue.remove(entry.id)
 
                 contentItem: Item {
-                    Cover { id: art; x: 8; width: 46; height: 46; anchors.verticalCenter: parent.verticalCenter; picture: row.entry.cover; name: row.entry.name }
+                    Cover { id: art; x: 8; width: 46; height: 46; anchors.verticalCenter: parent.verticalCenter; visible: !row.device; picture: row.entry.cover; name: row.entry.name }
+                    DevicePicture { x: 8; side: 46; anchors.verticalCenter: parent.verticalCenter; visible: row.device; name: row.entry.devicePicture || "phone" }
                     Column {
                         anchors.left: art.right
                         anchors.leftMargin: 14
@@ -118,12 +120,17 @@ Column {
                         Words {
                             width: parent.width
                             style: "small"
-                            text: list.stateWords(row.entry, row.now)
+                            text: (row.device ? row.entry.doing + "  ·  " : "") + list.stateWords(row.entry, row.now)
                             color: row.entry.state === "failed" ? Look.danger : Look.text2
                             elide: Text.ElideRight
                             wrapMode: Text.NoWrap
                         }
-                        Strip { visible: row.now; width: parent.width; fraction: backend.progress.overall || 0; counted: !backend.progress.stopping }
+                        Strip {
+                            visible: row.now
+                            width: parent.width
+                            fraction: row.device ? (row.entry.progress && row.entry.progress.fraction || 0) : backend.progress.overall || 0
+                            counted: row.device ? !!(row.entry.progress && row.entry.progress.words) : !backend.progress.stopping
+                        }
                     }
                     Row {
                         id: end
@@ -132,30 +139,31 @@ Column {
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: 4
                         Repeater {
-                            model: row.waits ? [["Move up", "chevron-down", 180], ["Move down", "chevron-down", 0], ["Remove", "close", 0]] : []
+                            model: row.waits ? [["Move up", "chevron-down", 180], ["Move down", "chevron-down", 0], ["Remove", "close", 0]]
+                                 : row.device && row.entry.state === "running" ? [["Stop", "close", 0]] : []
                             Tap {
                                 required property var modelData
                                 implicitWidth: 38
                                 implicitHeight: 38
                                 radius: 19
                                 text: modelData[0]
-                                enabled: modelData[0] === "Remove" || list.canMove(row.index, modelData[0] === "Move up" ? -1 : 1, queue.waiting + queue.finishedCount)
+                                enabled: modelData[0] === "Remove" || modelData[0] === "Stop" || list.canMove(row.index, modelData[0] === "Move up" ? -1 : 1, queue.waiting + queue.finishedCount)
                                 opacity: enabled ? 1 : 0.35
-                                onClicked: modelData[0] === "Remove" ? queue.remove(row.entry.id) : modelData[0] === "Move up" ? queue.moveUp(row.entry.id) : queue.moveDown(row.entry.id)
+                                onClicked: modelData[0] === "Stop" ? queue.stopTask(row.entry.id) : modelData[0] === "Remove" ? queue.remove(row.entry.id) : modelData[0] === "Move up" ? queue.moveUp(row.entry.id) : queue.moveDown(row.entry.id)
                                 ToolTip.visible: hovered
                                 ToolTip.delay: 500
-                                ToolTip.text: modelData[0] === "Remove" ? text : text + " (Alt+" + (modelData[0] === "Move up" ? "Up" : "Down") + ")"
+                                ToolTip.text: modelData[0] === "Remove" || modelData[0] === "Stop" ? text : text + " (Alt+" + (modelData[0] === "Move up" ? "Up" : "Down") + ")"
                                 contentItem: Item { Pic { anchors.centerIn: parent; name: modelData[1]; size: 18; rotation: modelData[2]; ink: Look.text2 } }
                             }
                         }
                         Mark {
                             visible: !row.waits
                             anchors.verticalCenter: parent.verticalCenter
-                            state_: row.entry.state === "building" || row.entry.state === "reading" ? "now"
-                                  : row.entry.state === "ready" || row.entry.state === "copied" ? (row.entry.note ? "warn" : "done")
+                            state_: row.entry.state === "building" || row.entry.state === "reading" || row.entry.state === "running" ? "now"
+                                  : row.entry.state === "ready" || row.entry.state === "copied" || row.entry.state === "done" ? (row.entry.note && !row.device ? "warn" : "done")
                                   : row.entry.state === "failed" ? "bad" : "warn"
                         }
-                        Pic { visible: row.over; name: "chevron-right"; size: 18; ink: Look.text2; anchors.verticalCenter: parent.verticalCenter }
+                        Pic { visible: row.over && !row.device; name: "chevron-right"; size: 18; ink: Look.text2; anchors.verticalCenter: parent.verticalCenter }
                     }
                 }
             }
@@ -178,17 +186,20 @@ Column {
         return queue.model.data(queue.model.index(index, 0), Qt.UserRole + 1).state
     }
     function stateWords(e, now) {
+        const device = e.kind !== undefined && e.kind !== "build"
         switch (e.state) {
-        case "waiting": return "Waiting"
+        case "waiting": return e.reason || "Waiting"
+        case "running": return e.reason || (e.progress && e.progress.words) || "Working"
+        case "done": return e.note || "Done"
         case "reading": return "Reading the game files"
         case "building":
             if (!now) return "Starting"
             return backend.progress.stopping ? "Stopping" : (backend.progress.label || "Building") + "  ·  " + (backend.progress.percent || 0) + " %"
         case "ready": return e.note || (e.result && e.result.dryRun ? "Dry run finished" : "Ready")
-        case "copied": return "Copied to the phone"
+        case "copied": return device ? e.note || "Copied" : "Copied to the phone"
         case "stopped": return "Stopped"
-        case "failed": return "Failed: " + (e.reason || "the log says why")
-        case "skipped": return "Skipped: " + e.reason
+        case "failed": return device ? e.reason : "Failed: " + (e.reason || "the log says why")
+        case "skipped": return device ? e.reason : "Skipped: " + e.reason
         }
         return ""
     }

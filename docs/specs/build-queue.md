@@ -3,6 +3,8 @@
 
 **What the user gains:** drop several games at once, or keep dropping while a build runs, and they build one after another. Start five builds in the evening, find five packs in the morning.
 
+Since 1.1 the list is **Tasks** and also holds device work: copies, clean-ups, moves to the PC and Tell the app ([tasks.md](tasks.md)). What follows holds for its builds.
+
 ## Adding games
 
 - A drop (or **Choose files**) that holds files of more than one game becomes one entry per game: files are grouped by their base game (the importer's probe gives each title's application id), each with its updates and DLC. A `.nup` and a dump folder are one entry each.
@@ -14,7 +16,7 @@
 
 ## The list
 
-- On the Build page, under or beside the running build: **Up next**, one row per game with its picture, name, version and state: Waiting, Reading, Building (with its step and percent), Ready, Copied, Stopped, Failed, Skipped (with the reason).
+- On the Build page, under or beside the running build: **Tasks** (**Up next** in 1.0), one row per game with its picture, name, version and state: Waiting, Reading, Building (with its step and percent), Ready, Copied, Stopped, Failed, Skipped (with the reason).
 - Waiting rows can move up and down (buttons and Alt+Up/Down) and be removed. Finished rows open what happened: the result card of a ready game, the problem card of a failed one, with its log.
 - Each build writes its whole log to `logs/<entry id>.log` in `core.data_dir()`; only the newest 50 logs are kept.
 - **Start** starts the list when nothing runs; **Clear finished** removes finished rows.

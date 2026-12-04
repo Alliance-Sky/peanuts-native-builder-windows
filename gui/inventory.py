@@ -352,7 +352,7 @@ def describe(inv: dict, peanuts: str, packer: str, shader_chain: str, pc: dict[s
         s = state(g, inv, peanuts, packer, shader_chain, pc, phone_only.get(g["title_id"], ""))
         made = "Built on the PC" if made_on_pc(g) else "Built on the device" if (g["pack_info"].get("made_by") or "").startswith("app ") else ""
         size = sum(v for v in (g.get("sizes") or {}).values() if v)
-        games.append({"title_id": g["title_id"], "name": g["name"], "state": s["state"], "label": s["label"], "action": s["action"],
+        games.append({"title_id": g["title_id"], "name": g["name"], "version": g.get("version"), "state": s["state"], "label": s["label"], "action": s["action"],
                       "why": s["why"], "made": made, "size": size_words(size) if size else "",
                       "line": " · ".join(w for w in (s["label"], s["why"] or made) if w)})
     leftovers = []
