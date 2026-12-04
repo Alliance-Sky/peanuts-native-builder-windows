@@ -200,7 +200,7 @@ def next_steps(rows: list[dict], connected: set[str], now: float) -> tuple[list[
                 continue
             # not handed over yet (after_build does that): it takes the pack now and may start in this pass
         if r["kind"] == "scan":
-            if any(d is not None and d["state"] not in SETTLED and d["id"] not in ends for d in deps):
+            if any(d is not None and d["state"] not in SETTLED and not isinstance(ends.get(d["id"]), tuple) for d in deps):
                 waits[r["id"]] = "After the copies"
                 continue
             if not r.get("new"):  # set when one of its copies landed; kept in queue.json when the copies' rows are gone

@@ -136,11 +136,12 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(tasks.built({"state": "ready", "result": {"pack": "p", "game": "g.nup"}}), {"pack": "p", "nup": "g.nup", "after": []})
 
     def test_a_copy_takes_the_pack_of_a_ready_build_not_handed_over(self):
-        r = rows(("b", "build", "ready", ""), ("c1", "copy", "waiting", "thor", ["b"]))
+        r = rows(("b", "build", "ready", ""), ("c1", "copy", "waiting", "thor", ["b"]), ("s", "scan", "waiting", "thor", ["c1"]))
         r[0]["result"] = {"pack": "P", "game": "g.nup"}
         start, waits, ends = tasks.next_steps(r, {"thor"}, 0)
         self.assertEqual(start, ["c1"])
         self.assertEqual(ends, {"c1": {"pack": "P", "nup": "g.nup", "after": []}})
+        self.assertEqual(waits, {"s": "After the copies"})  # the copy that takes its pack has not ended
 
     def test_waiting_for_a_device_and_for_a_running_game(self):
         r = rows(("c1", "copy", "waiting", "thor"), ("c2", "copy", "waiting", "pixel"))
