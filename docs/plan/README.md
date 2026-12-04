@@ -78,7 +78,7 @@ These are on `main` already, so every change builds on the same names:
 3. transfers
 4. tasks (needs inventory and transfers)
 
-Each pull request is rebased on `main` after the one before it lands; `main` is never merged in. Release 1.1.0 follows once all four have landed. 1.2 starts after that.
+The pull requests land in this order as merge commits, and conflicts are solved in the merge. A branch that was pushed is never rebased or force-pushed. Release 1.1.0 follows once all four have landed, and 1.2 starts after that.
 
 ## Not planned, and why
 
