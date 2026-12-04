@@ -193,6 +193,37 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual(inventory.pc_versions(records, repo), {C: 131072})
 
 
+class DescribeTest(unittest.TestCase):
+    def inv(self, **kw) -> dict:
+        game = lambda tid, state, made="": {"title_id": tid, "name": tid, "app_state": state, "game": f"{ROMS}/{tid}.nup", "pack": f"{ROMS}/{tid}-work/android-pack",
+                                            "pack_info": {"packer": PACKER, "made_by": made}, "version": 1, "sizes": {"game": 1 << 30, "pack": 0}}
+        return {"package": PKG, "stale": "", "note": "", "app": {"version": PEANUTS, "folders": {"game": {"path": ROMS}}},
+                "games": [game(A, "ready", "Peanuts Native Builder 1.1.0"), game(B, "build"), game(C, "ready", "app 0.1.11"), game(D, "build")],
+                "leftovers": [{"path": f"{ROMS}/x.tmp", "kind": "tmp", "action": "clean", "size": 300 << 20},
+                              {"path": f"{APP}/packs/{A}", "kind": "second", "action": "clean", "size": 200 << 20},
+                              {"path": f"/storage/emulated/0/Builds/{A}/pack", "kind": "second", "action": "clean", "size": 900 << 20},
+                              {"path": f"{ROMS}/{A}.nsp", "kind": "game", "action": "move", "size": 6 << 30}], **kw}
+
+    def test_the_lines_and_the_rows(self) -> None:
+        f = inventory.describe(self.inv(), PEANUTS, PACKER, "", {C: 2}, {})
+        self.assertEqual(f["lines"], ["1 game needs an update", "2 games need a build", "500 MB of leftovers", "6.0 GB of game files can move to the PC"])
+        self.assertEqual([g["line"] for g in f["games"][:3]], ["Ready · Built on the PC", "Needs a build · The pack does not start this game", "Update on the PC · Built on the device"])
+        self.assertEqual(f["games"][0]["size"], "1.0 GB")
+        self.assertEqual(f["cleanSize"], "500 MB")
+
+    def test_clean_up_offers_only_the_folders_the_pc_looks_after(self) -> None:
+        f = inventory.describe(self.inv(), PEANUTS, PACKER, "", {}, {})
+        self.assertEqual([(x["kind"], x["clean"], x["action"]) for x in f["leftovers"]],
+                         [("tmp", True, "clean"), ("second", True, "clean"), ("second", False, ""), ("game", False, "move")])
+
+    def test_nothing_to_do_and_a_stale_read(self) -> None:
+        inv = self.inv(leftovers=[])
+        inv["games"] = inv["games"][:1]
+        self.assertEqual(inventory.describe(inv, PEANUTS, PACKER, "", {}, {})["lines"], [])
+        self.assertEqual(inventory.describe({**inv, "stale": inventory.STALE}, PEANUTS, PACKER, "", {}, {})["lines"], ["Could not read everything"])
+        self.assertEqual(inventory.describe(inv, "0.1.12", PACKER, "", {}, {})["lines"], ["Update Peanuts Native on the device first"])
+
+
 class MadeByTest(unittest.TestCase):
     def test_the_builder_names_itself(self) -> None:
         import peanuts_gui_win as core

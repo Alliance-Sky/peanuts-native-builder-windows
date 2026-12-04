@@ -315,3 +315,167 @@ def state(game: dict, inv: dict, peanuts: str, packer: str, shader_chain: str, p
 
 def made_on_pc(game: dict) -> bool:
     return (game.get("pack_info") or {}).get("made_by", "").startswith("Peanuts Native Builder")
+
+
+# ---- What the window shows ----
+
+KIND_WORDS = {"tmp": "Left by a copy that stopped", "orphan": "A pack whose game is gone", "second": "A second pack the app does not use",
+              "game": "Game files the device no longer needs"}
+
+
+def size_words(n: int | None) -> str:
+    return "" if n is None else f"{n / 1024 ** 3:.1f} GB" if n >= 1024 ** 3 else f"{max(1, round(n / 1024 ** 2))} MB"
+
+
+def describe(inv: dict, peanuts: str, packer: str, shader_chain: str, pc: dict[str, int], phone_only: dict[str, str]) -> dict:
+    """The hub's findings for a device: {"lines" (the panel's and card's lines, [] when there is nothing to do), "games",
+    "leftovers", "cleanSize", "stale", "note"}. Clean up offers only leftovers in the folders the PC looks after."""
+    app = inv.get("app") or {}
+    game_dir = _norm(((app.get("folders") or {}).get("game") or {}).get("path") or "")
+    managed = [d for d in (game_dir, control.app_dir(inv.get("package", ""))) if d]
+    games = []
+    for g in inv.get("games", []):
+        s = state(g, inv, peanuts, packer, shader_chain, pc, phone_only.get(g["title_id"], ""))
+        made = "Built on the PC" if made_on_pc(g) else "Built on the device" if (g["pack_info"].get("made_by") or "").startswith("app ") else ""
+        size = sum(v for v in (g.get("sizes") or {}).values() if v)
+        games.append({"title_id": g["title_id"], "name": g["name"], "state": s["state"], "label": s["label"], "action": s["action"],
+                      "why": s["why"], "made": made, "size": size_words(size) if size else "",
+                      "line": " · ".join(w for w in (s["label"], s["why"] or made) if w)})
+    leftovers = []
+    for x in inv.get("leftovers", []):
+        clean = x["action"] == "clean" and any(x["path"].startswith(d + "/") for d in managed)
+        leftovers.append({"path": x["path"], "name": PurePosixPath(x["path"]).name, "kind": x["kind"], "words": KIND_WORDS[x["kind"]],
+                          "size": x.get("size") or 0, "sizeWords": size_words(x.get("size") or 0), "clean": clean,
+                          "action": "clean" if clean else x["action"] if x["action"] == "move" else ""})
+    count = lambda key: sum(1 for g in games if g["state"] == key)
+    clean_size = sum(x["size"] for x in leftovers if x["clean"])
+    move_size = sum(x["size"] for x in leftovers if x["action"] == "move")
+    lines = [line for line in (
+        STALE if inv.get("stale") else "",
+        "Update Peanuts Native on the device first" if count("update_app") else "",
+        _count(count("update_pc"), "1 game needs an update", "{} games need an update"),
+        _count(count("build"), "1 game needs a build", "{} games need a build"),
+        _count(count("newer"), "1 game can get a newer build", "{} games can get a newer build"),
+        f"{size_words(clean_size)} of leftovers" if clean_size else "",
+        f"{size_words(move_size)} of game files can move to the PC" if move_size else "",
+    ) if line]
+    return {"lines": lines, "games": games, "leftovers": leftovers, "cleanSize": size_words(clean_size) if clean_size else "",
+            "stale": inv.get("stale", ""), "note": inv.get("note", "")}
+
+
+def _count(n: int, one: str, many: str) -> str:
+    """"" for none."""
+    return "" if n <= 0 else one if n == 1 else many.format(n)
+
+
+try:
+    from PySide6.QtCore import QObject, QTimer, Slot
+except ImportError:  # read() and describe() need no Qt
+    QObject = object
+
+
+class Watch(QObject):
+    """Reads a device when the hub says it is ready, after Look again, and every 2 minutes its status.json alone (no command), and
+    hands the hub what it found. The reads run on the backend's threads."""
+
+    def __init__(self, backend) -> None:
+        super().__init__(backend)
+        self.b, self.hub = backend, backend.hub
+        self.last: dict[str, dict] = {}  # serial -> the last inventory, kept while the window is open
+        self.reading: set[str] = set()
+        self._phone_only: dict[str, str] = {}
+        self.hub.reads_inventory = True
+        self.hub.deviceReady.connect(self.look)
+        self._timer = QTimer(self)
+        self._timer.setInterval(120_000)
+        self._timer.timeout.connect(self._status_only)
+        self._timer.start()
+
+    def _context(self) -> tuple:
+        repo = self.b.repo_dir
+        return self.b.version, core.profile_sha(repo), chain(repo), [dict(r) for r in self.b.library._records]
+
+    def _findings(self, inv: dict, ctx: tuple) -> dict:
+        """On a thread: describe() with what the PC knows now."""
+        peanuts, packer, shader_chain, records = ctx
+        repo = self.b.repo_dir
+        for g in inv.get("games", []):
+            if g["title_id"] not in self._phone_only:
+                self._phone_only[g["title_id"]] = core.phone_only_reason(repo, g["title_id"])
+        return describe(inv, peanuts, packer, shader_chain, pc_versions(records, repo), self._phone_only)
+
+    @Slot(str, str, str)
+    def look(self, serial: str, transport: str, package: str) -> None:
+        if serial in self.reading:
+            return
+        self.reading.add(serial)
+        ctx, last = self._context(), self.last.get(serial)
+
+        def work():
+            inv = read(transport, package, last)
+            return inv, self._findings(inv, ctx)
+
+        def then(got) -> None:
+            self.reading.discard(serial)
+            if isinstance(got, Exception):
+                got = ({**(last or {}), "stale": STALE}, {"lines": [STALE], "games": [], "leftovers": [], "stale": STALE})
+            self.last[serial] = got[0]
+            self.hub.setFindings(serial, got[1])
+
+        self.b._work(work, then)
+
+    @Slot(str)
+    def lookAgain(self, serial: str) -> None:
+        transport, record = self.hub._transport(serial), self.hub.records.get(serial)
+        if transport and record and record.get("app"):
+            self.look(serial, transport, record["app"])
+
+    def _status_only(self) -> None:
+        """Every 2 minutes, for each connected device read before: the app's states from status.json, nothing sent."""
+        for serial, inv in list(self.last.items()):
+            transport = self.hub._transport(serial)
+            if not transport or serial in self.reading or not inv.get("games"):
+                continue
+            ctx = self._context()
+
+            def work(inv=inv, transport=transport):
+                status = control.read_status(transport, inv["package"]) or {}
+                states = {(r.get("title_id") or "").upper(): r.get("state") for r in status.get("library") or [] if isinstance(r, dict)}
+                fresh = {**inv, "games": [{**g, "app_state": states.get(g["title_id"], g["app_state"])} for g in inv["games"]],
+                         "running": bool((status.get("game") or {}).get("running"))}
+                return fresh, self._findings(fresh, ctx)
+
+            def then(got, serial=serial) -> None:
+                if not isinstance(got, Exception) and serial not in self.reading:
+                    self.last[serial] = got[0]
+                    self.hub.setFindings(serial, got[1])
+
+            self.b._work(work, then)
+
+    @Slot(str)
+    def cleanUp(self, serial: str) -> None:
+        """Clean up, after its question: the leftovers it listed, each only while it is still as it was (transfers.remove)."""
+        transport, record = self.hub._transport(serial), self.hub.records.get(serial)
+        findings = self.hub.extra.get(serial, {}).get("findings") or {}
+        paths = [x["path"] for x in findings.get("leftovers", []) if x.get("clean")]
+        if not transport or not record or not paths or self.hub.busy:
+            return
+        self.hub._set_busy("clean")
+        package = record["app"]
+
+        def work():
+            import transfers
+            items = [{"path": p, "size": s[1], "mtime": s[2]} for p in paths if (s := adb.stat(transport, p))]
+            return transfers.remove(transport, package, items)
+
+        def then(got) -> None:
+            self.hub._set_busy("")
+            if isinstance(got, control.GameRunning):
+                self.b.toast.emit("A game is running on the device. Close it first")
+            elif isinstance(got, Exception):
+                self.b.toast.emit(f"Nothing was removed. {got}")
+            else:
+                self.b.toast.emit("Cleaned up" if len(got) == len(paths) else f"{len(got)} of {len(paths)} removed. The rest changed since it was read")
+            self.lookAgain(serial)
+
+        self.b._work(work, then)

@@ -156,6 +156,7 @@ AppPage {
             onRenameWanted: rename.ask()
             onForgetWanted: forget.ask()
             onPairWanted: pair.open()
+            onCleanUpWanted: cleanUp.ask()
         }
 
         side: [
@@ -166,6 +167,7 @@ AppPage {
                 onRenameWanted: rename.ask()
                 onForgetWanted: forget.ask()
                 onPairWanted: pair.open()
+                onCleanUpWanted: cleanUp.ask()
             }
         ]
     }
@@ -227,6 +229,45 @@ AppPage {
             }
         }
         onOpened: keep.forceActiveFocus()
+    }
+
+    // ---- Clean up: it names every file and its size before anything goes ----
+    Popup {
+        id: cleanUp
+        objectName: "cleanUp"
+        property var card: null
+        readonly property var files: card ? (card.leftovers || []).filter(x => x.clean) : []
+        function ask() { card = page.chosen; open() }
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(560, page.width - 40)
+        padding: 24
+        modal: true
+        Overlay.modal: Rectangle { color: "#8C000000" }
+        background: Rectangle { radius: 24; color: Look.card; border.color: Look.cardStroke; border.width: 1 }
+        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Look.enter } }
+        contentItem: Column {
+            spacing: 10
+            Words { width: parent.width; text: "Remove " + (cleanUp.card ? cleanUp.card.cleanSize + " from the " + cleanUp.card.name : "") + "?"; style: "heading" }
+            Words { width: parent.width; color: Look.text2; text: "These files go from the device. Games, saves and the packs the app uses stay. A file that changed since it was read is left as it is." }
+            Repeater {
+                model: cleanUp.files
+                Words {
+                    required property var modelData
+                    width: parent.width
+                    style: "small"
+                    text: modelData.path + "  ·  " + modelData.sizeWords
+                    wrapMode: Text.WrapAnywhere
+                }
+            }
+            Row {
+                topPadding: 10
+                spacing: 10
+                anchors.right: parent.right
+                Push { id: keepFiles; text: "Cancel"; kind: "soft"; onClicked: cleanUp.close() }
+                Push { text: "Remove"; kind: "danger"; onClicked: { backend.watch.cleanUp(cleanUp.card.serial); cleanUp.close() } }
+            }
+        }
+        onOpened: keepFiles.forceActiveFocus()
     }
 
     // ---- Pair over Wi-Fi ----

@@ -427,6 +427,9 @@ class Backend(QObject):
         import devices
 
         self._hub = devices.Hub(self)  # it follows the adb server once run() starts it
+        import inventory
+
+        self._watch = inventory.Watch(self)  # reads each device the hub finds ready
 
     # -- what QML reads --
 
@@ -446,6 +449,7 @@ class Backend(QObject):
     storage = Property(QObject, lambda self: self._storage, constant=True)
     updates = Property(QObject, lambda self: self._updates, constant=True)
     hub = Property(QObject, lambda self: self._hub, constant=True)
+    watch = Property(QObject, lambda self: self._watch, constant=True)
 
     def _read_progress(self) -> dict:
         seconds = int(time.monotonic() - self._started) if self._started else 0

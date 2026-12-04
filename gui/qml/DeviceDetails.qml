@@ -15,6 +15,7 @@ Column {
     signal renameWanted()
     signal forgetWanted()
     signal pairWanted()
+    signal cleanUpWanted()
 
     spacing: 12
 
@@ -74,10 +75,70 @@ Column {
     Card {
         width: parent.width
         pad: 6
-        visible: (details.c.games || []).length > 0
+        visible: (details.c.games || []).length > 0 || details.c.stale !== undefined && details.c.connected === true
+        Row {
+            width: parent.width - 20
+            x: 10
+            spacing: 10
+            Words {
+                width: parent.width - again.width - 10
+                anchors.verticalCenter: parent.verticalCenter
+                text: "Games" + (details.c.asOf ? ", " + details.c.asOf.charAt(0).toLowerCase() + details.c.asOf.slice(1) : "")
+                style: "heading"
+                Accessible.role: Accessible.Heading
+            }
+            Push {
+                id: again
+                text: "Look again"
+                kind: "soft"
+                pic: "search"
+                enabled: details.c.connected === true && details.c.state === "ready"
+                onClicked: backend.watch.lookAgain(details.c.serial)
+            }
+        }
+        Words { visible: !!details.c.stale; x: 10; width: parent.width - 20; text: details.c.stale || ""; style: "small"; color: Look.danger }
         Repeater {
             model: details.c.games || []
-            Setting { required property var modelData; live: false; pic: "game"; title: modelData.name || ""; value: modelData.line || "" }
+            Setting {
+                required property var modelData
+                live: false
+                pic: modelData.state === "ready" ? "check" : modelData.state === "update_app" || modelData.state === "build" ? "warning" : "game"
+                warn: modelData.state === "update_app" || modelData.state === "build"
+                title: modelData.name || ""
+                value: (modelData.line || "") + (modelData.action ? ". " + modelData.action : "")
+            }
+        }
+    }
+
+    Card {
+        width: parent.width
+        pad: 6
+        visible: (details.c.leftovers || []).length > 0
+        Words { x: 10; width: parent.width - 20; text: "Leftovers"; style: "heading"; Accessible.role: Accessible.Heading }
+        Repeater {
+            model: details.c.leftovers || []
+            Setting {
+                required property var modelData
+                live: false
+                pic: modelData.action === "move" ? "share" : "storage"
+                title: modelData.name || ""
+                value: modelData.words + (modelData.sizeWords ? " · " + modelData.sizeWords : "")
+                       + (modelData.action === "move" ? ". Move it to the PC" : modelData.action === "" ? ". Outside the folders the PC looks after" : "")
+            }
+        }
+        Row {
+            x: 10
+            topPadding: 6
+            bottomPadding: 4
+            Push {
+                text: details.hub.busy === "clean" ? "Cleaning up" : "Clean up " + (details.c.cleanSize || "")
+                kind: "danger"
+                pic: "close"
+                visible: !!details.c.cleanSize
+                enabled: details.c.connected === true && details.c.state === "ready" && details.hub.busy === ""
+                tip: details.c.connected ? "" : "Plug it in first"
+                onClicked: details.cleanUpWanted()
+            }
         }
     }
 
