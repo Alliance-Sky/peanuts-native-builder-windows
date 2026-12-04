@@ -13,25 +13,29 @@ Windows 10 or 11, 64-bit. The space a game needs is shown before a build starts.
 
 The files are not signed. If Windows says "Windows protected your PC", choose **More info**, then **Run anyway**.
 
-## New: the look of Peanuts Native
+## New in 1.0
+
+| Several games in a row | Every pack you built |
+|---|---|
+| ![Up next: one game built, one building, two waiting](https://raw.githubusercontent.com/davdxpx/peanuts-native-builder-windows/main/docs/builder-queue.png) | ![The library with a pack's details](https://raw.githubusercontent.com/davdxpx/peanuts-native-builder-windows/main/docs/builder-library.png) |
+
+- **Its own version.** The builder now has version numbers of its own. This is 1.0.0, and every release says which Peanuts Native it is based on. When Peanuts Native puts out a new version, a new builder release follows by itself.
+- **Several games in a row.** Drop five games, or a folder full of them, and they build one after another, overnight if need be. **Up next** shows what waits: move a game up or down, take one out, or stop them all. Each build keeps its own log, the taskbar button shows how far the list is, a card at the end says what was built, and the list is still there after a restart.
+- **Library.** Every pack you build, in one place. You see which builder and which Peanuts Native made it, how big it is, and whether it is out of date because the game's profile or Peanuts Native moved on. Copy it to the phone, export it, build it again or remove it from its card. Packs you built before 1.0 are found in your save folder.
+- **Storage.** **Tools › Storage** shows what the builder's imports, work folders, caches and logs take on disk, and frees it with one click. It never touches your game files or `prod.keys`, and it asks before it deletes anything.
+- **Updates by itself.** From this version on, the builder looks for a new version once a day, downloads it, checks it and installs it: the setup over itself, the portable copy in its own folder. Never while a build runs. Coming from 0.1.x, install this one by hand once; **PeanutsBuilder-Setup.exe** over the old version keeps your settings.
+
+The look of Peanuts Native, the game shown before the build and the step-by-step build from 0.1.x stay as they were.
 
 | Drop a game | Ready to build | Building |
 |---|---|---|
 | ![The start](https://raw.githubusercontent.com/davdxpx/peanuts-native-builder-windows/main/docs/builder-start.png) | ![A game recognised from its files](https://raw.githubusercontent.com/davdxpx/peanuts-native-builder-windows/main/docs/builder-ready.png) | ![A build with its steps](https://raw.githubusercontent.com/davdxpx/peanuts-native-builder-windows/main/docs/builder-building.png) |
 
-- **See the game before the build.** Drop the base game with its update and DLC, a `.nup` or a dump folder anywhere on the window. Within a second it shows the game's picture, name, version and DLC, and says whether this version is supported, whether it has to be built on the device, and whether `prod.keys` is missing.
-- **A build that explains itself.** Each step in plain words with its time, a turning ring on the one that runs, and the peanut that cracks open as the build goes on. A build that stops says what happened and what to do.
-- **To the phone.** Copy the pack over USB debugging, or export a ready folder for the phone or an SD card.
-- **Games** lists every game with a profile and updates the profiles, **Tools** shows each tool's state, **Settings** has the theme (System, Light, Dark), reduced motion and the shader workers.
-- The window keeps its size, asks before closing over a running build and lights its taskbar button when a build ends. A desktop icon of its own.
-- Fixed: builds from v0.1.9-1 stopped at the shader step because files were missing from the download.
-- Fixed: a dump folder with `exefs` at its top is recognised like one with `base/exefs`; a `.nup` keeps its version after **Update profiles**; only a real 16-digit title ID in a file name counts as one; a game whose Oodle worker you set yourself (`DM_OODLE_OOZ`) is no longer sent to the device; **Stop and close** leaves no half-written import behind.
-
 ## Three steps
 
-1. Drop your game files on the window (or **Choose files**).
+1. Drop your game files on the window (or **Choose files**). Several games go into **Up next**.
 2. Check what it says about the game, then **Build**.
-3. Copy the pack to the phone, or export it.
+3. Copy the pack to the phone, or export it. Later, find it again in **Library**.
 
 Built from [igawa6/peanuts-native@{sha}](https://github.com/igawa6/peanuts-native/commit/{sha}) (`dev`).
 
