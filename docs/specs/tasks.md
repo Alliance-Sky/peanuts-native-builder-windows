@@ -27,7 +27,7 @@ Each device task shows the device's name and picture.
   - A game that does not fit on the device (its pack and game plus 5 %, against the free space the device had when it was last read) is unticked, with "Needs 2.1 GB more".
   - Leftovers to clean up and game files to move to the PC have a line each per device, unticked, with their size and every file by its path.
   - A device whose app is older than the PC's Peanuts Native gets a note: update the app on it first.
-- **The plan sheet.** It opens over the window. The top line sums up what is ticked, for example "Build 1 game (about 14 min) · Copy 3 games (9.0 GB, about 4 min) · Free afterwards: 34.8 GB on the AYN Thor, 6.2 GB on the Pixel 8". The build time is the sum of the games' last build times in the library, the copy time comes from each device's last copy speed (`devices/<serial>/copies.json`, `speed`). Without a time for every build, or a speed for every device, that part shows no time.
+- **The plan sheet.** It opens over the window. The top line sums up what is ticked, for example "Build 1 game (about 14 min) · Copy 3 games (9.0 GB, about 4 min) · Free afterwards: 34.8 GB on the AYN Thor, 6.2 GB on the Pixel 8". The build time is the sum of the games' last build times in the library, the copy time comes from each device's last copy speed (`devices/<serial>/copies.json`, `speed`), taken only from a copy that sent at least 64 MB: a smaller one measures adb's start more than the cable. Without a time for every build, or a speed for every device, that part shows no time.
 - **Start.** The ticked lines go on the list in the order they run: each build once, then each device's copies, clean-up and move, then its Tell the app. The Build page's own game stays where it is.
 
 ## The list

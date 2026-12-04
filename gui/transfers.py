@@ -42,6 +42,7 @@ GAME_FILES = (".nsp", ".xci", ".nsz", ".xcz")
 ROOM = 1.05  # the space a copy needs: what it writes plus 5 %
 BIG = 1024 ** 3  # a copy above this asks first on a low battery
 LOW = 20
+SPEED_FROM = 64 * 1024 ** 2  # a copy sending less measures adb's start and the checks more than the cable: it keeps the speed it had
 
 
 class TransferError(Exception):
@@ -386,7 +387,7 @@ def copy_game(serial: str, package: str, pack: Path, game: Path | None = None, *
 
     took = time.monotonic() - started
     games["copied"] = time.strftime("%Y-%m-%dT%H:%M:%S")
-    if total and took > 0:
+    if total >= SPEED_FROM and took > 0:
         records["speed"] = int(total / took)
     _write_records(serial, records)
     scanned = False
