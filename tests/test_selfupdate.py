@@ -61,7 +61,7 @@ class SelfUpdateTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
-        env = mock.patch.dict(os.environ, {"PEANUTS_BUILDER_DATA": str(self.tmp / "data")})
+        env = mock.patch.dict(os.environ, {"ANDROID_ADB_SERVER_PORT": "1", "PEANUTS_BUILDER_DATA": str(self.tmp / "data")})
         env.start()
         self.addCleanup(env.stop)
 
@@ -213,7 +213,7 @@ class UpdatesTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
-        env = mock.patch.dict(os.environ, {"PEANUTS_BUILDER_DATA": str(self.tmp / "data")})
+        env = mock.patch.dict(os.environ, {"ANDROID_ADB_SERVER_PORT": "1", "PEANUTS_BUILDER_DATA": str(self.tmp / "data")})
         env.start()
         self.addCleanup(env.stop)
         self.root = self.tmp / "PeanutsBuilder"
