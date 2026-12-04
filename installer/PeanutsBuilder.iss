@@ -1,4 +1,6 @@
 [Setup]
+; fixed: the name Inno Setup used as the id before, so an update finds installs made so far
+AppId=Peanuts Native Builder
 AppName=Peanuts Native Builder
 AppVersion={#MyAppVersion}
 DefaultDirName={localappdata}\PeanutsNativeBuilder

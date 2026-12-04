@@ -16,7 +16,7 @@ Standalone Windows desktop builder for [Peanuts Native](https://github.com/igawa
   - GitHub Actions automatically publishes a new portable `.zip` and Windows installer `.exe` whenever `igawa6/peanuts-native` publishes a new main release.
 
 ## Download
-Grab the latest `PeanutsBuilder-Windows-Portable.zip` or `PeanutsBuilder-Setup.exe` from [Releases](https://github.com/davdxpx/peanuts-native-builder-windows/releases).
+Grab the latest `PeanutsBuilder-Windows-Portable.zip` or `PeanutsBuilder-Setup.exe` from [Releases](https://github.com/davdxpx/peanuts-native-builder-windows/releases). Each release is titled with the builder's own version and the Peanuts Native version it is based on, for example **Peanuts Native Builder 1.0.0 – based on Peanuts Native 0.1.11**. A new Peanuts Native release brings a new builder release by itself.
 
 ## Development
 `gui/peanuts_gui_win.py` is everything without a window, `gui/builder_app.py` the window's state, `gui/qml` what it draws (`Look.qml` has the colours, type and motion). Put the portable release's `env`, `tools` and `upstream` folders beside `gui` and start `env\python.exe gui\peanuts_gui_win.py`.

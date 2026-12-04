@@ -1,5 +1,6 @@
 // Developed by @davdxpx
 import QtQuick
+import QtQuick.Controls.Basic
 import QtQuick.Window
 
 // The window's bar: the app's mark and name, the pages as the app's tabs, and a running build when another page is open.
@@ -30,8 +31,21 @@ Rectangle {
         Column {
             anchors.verticalCenter: parent.verticalCenter
             Words { text: "Peanuts Native Builder"; style: "heading"; font.pixelSize: 17; wrapMode: Text.NoWrap }
-            // the Peanuts Native version its scripts and profiles are from, as the app's header shows its build
-            Words { visible: text !== ""; text: backend.version; style: "chip"; font.pixelSize: 11; font.weight: Font.Bold; color: Look.accent; wrapMode: Text.NoWrap }
+            // the builder's own version; the Peanuts Native version its scripts and profiles are from in the tooltip
+            Words {
+                visible: text !== ""
+                text: backend.builderVersion
+                style: "chip"
+                font.pixelSize: 11
+                font.weight: Font.Bold
+                color: Look.accent
+                wrapMode: Text.NoWrap
+                Accessible.name: "Version " + text + (backend.version ? ", based on Peanuts Native " + backend.version : "")
+                HoverHandler { id: chipHover }
+                ToolTip.visible: chipHover.hovered && backend.version !== ""
+                ToolTip.delay: 500
+                ToolTip.text: "Based on Peanuts Native " + backend.version
+            }
         }
     }
 

@@ -69,6 +69,12 @@ AppPage {
             Card {
                 width: parent.width
                 pad: 6
+                Setting {
+                    live: false
+                    pic: "build"
+                    title: "Peanuts Native Builder " + backend.builderVersion
+                    value: backend.version ? "Based on Peanuts Native " + backend.version + (backend.profiles.sha ? " (" + backend.profiles.sha + ")" : "") : ""
+                }
                 Setting { pic: "info"; title: "Builder releases"; value: "New versions of this builder."; chevron: true; onChosen: backend.open("releases") }
                 Setting { pic: "link"; title: "Peanuts Native"; value: "The app, its guides and its supported games."; chevron: true; onChosen: backend.open("project") }
             }
