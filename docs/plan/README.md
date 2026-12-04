@@ -52,6 +52,34 @@ The rules in [../specs/README.md](../specs/README.md#rules-for-every-10-change) 
 - **Do not disturb other adb users.** The PC talks to the adb server that is already running. It starts its own only when none runs, and it never stops one.
 - **Without a device, nothing changes.** Everything that works today without a device works the same.
 
+## What the 1.1 changes share
+
+These are on `main` already, so every change builds on the same names:
+
+- **`gui/adb.py`** is the only way to a device. It talks to the adb server's own protocol: `running()`, `start_server(adb_exe)`, `devices()`, `track(on_change, stop)`, `shell(serial, command) -> Result(out, err, code)`, and the files with `stat`, `listdir`, `push` and `pull`. Nothing in the builder starts the `adb` program for anything else.
+- **`gui/control.py`** is the app's control interface:
+  - `packages(serial)`, with the release app first;
+  - `game_running(serial, package)`;
+  - `read_status(serial, package)`, which sends nothing;
+  - `send(serial, package, cmd, **args) -> last_result`. It refuses with `GameRunning` while a game runs and with `NoControl` for an app older than 0.1.10.
+- **`tests/fake_adb.py`** is a stand-in adb server for tests. A temporary folder stands for the device's storage, and a function answers shell commands. `tests/test_control.py` has a stand-in app that answers `am start` the way the app does. A change that needs more of the fake adds it to the fake rather than keeping a copy of its own.
+- **What each change owns:**
+  - [devices.md](devices.md): `gui/devices.py`, with its object on the Backend as `backend.hub`; `devices.json`; `devices/<serial>/`; the Devices tab; the panel.
+  - [inventory.md](inventory.md): `gui/inventory.py`, whose `read(serial, package) -> dict` runs on a thread and does not need Qt.
+  - [transfers.md](transfers.md): `gui/transfers.py`, with `copy_game`, `remove` and `move_to_pc`, and `devices/<serial>/copies.json`.
+  - [tasks.md](tasks.md): the 1.0 queue grows device tasks.
+
+  `backend.devices`, the 1.0 phone picker, moves onto `adb.devices()` in the devices change.
+
+## Order of landing
+
+1. devices
+2. inventory (fills the panel and the device's games)
+3. transfers
+4. tasks (needs inventory and transfers)
+
+Each pull request is rebased on `main` after the one before it lands; `main` is never merged in. Release 1.1.0 follows once all four have landed. 1.2 starts after that.
+
 ## Not planned, and why
 
 - **Copying `prod.keys` or firmware to devices:** a device that plays packs built on the PC needs neither, and both live in the app's private storage, which adb cannot write. A device that builds a game itself needs both, and the user adds them in the app once ([inventory.md](inventory.md)).
