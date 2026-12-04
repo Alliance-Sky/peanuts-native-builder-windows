@@ -19,6 +19,7 @@ AppPage {
     signal keysWanted()
     signal outputWanted()
     signal exportWanted()
+    signal storageWanted()
 
     onAtChanged: flick.contentY = 0
 
@@ -168,6 +169,7 @@ AppPage {
                             spacing: 2
                             Words { width: parent.width; topPadding: 3; style: "label"; text: page.verdict()[0] }
                             Words { width: parent.width; style: "small"; text: page.verdict()[1]; visible: text !== "" }
+                            Push { visible: page.game.tight === true; kind: "quiet"; pic: "storage"; text: "Free space in Tools › Storage"; onClicked: page.storageWanted() }
                         }
                     }
                     Flow {
@@ -286,6 +288,7 @@ AppPage {
                                 spacing: 2
                                 Words { width: parent.width; topPadding: 3; style: "label"; text: backend.problem.title || "" }
                                 Words { width: parent.width; style: "small"; text: backend.problem.advice || "" }
+                                Push { visible: backend.problem.title === "There is not enough space"; kind: "quiet"; pic: "storage"; text: "Free space in Tools › Storage"; onClicked: page.storageWanted() }
                             }
                         }
                         Flow {
