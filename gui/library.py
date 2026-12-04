@@ -7,8 +7,6 @@ import json
 import os
 import re
 import shutil
-import subprocess
-import sys
 import time
 import uuid
 from pathlib import Path
@@ -17,9 +15,9 @@ from PySide6.QtCore import Property, QObject, QSize, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QImage
 
 import peanuts_gui_win as core
-from builder_app import Covers, run_quiet  # builder_app loads this module only once it is loaded itself
-
-DEVICE_ROOT = "/sdcard/Peanut Roms"  # push-pack.py's and peanuts_build.py's folder on the phone
+import devices
+import transfers
+from builder_app import Covers  # builder_app loads this module only once it is loaded itself
 
 
 # ---- Records, without a window ----
@@ -131,25 +129,6 @@ def gone_inputs(record: dict) -> list[str]:
     return [p for p in record.get("inputs") or [] if not Path(p).exists()]
 
 
-def device_folder(game: str, kind: str) -> str:
-    """Where the game goes on the phone, as peanuts_build.py names it: a dump into the root, a .nup into a folder of its name without the tags."""
-    if kind == "dump" or not game.lower().endswith(".nup"):
-        return DEVICE_ROOT
-    stem = Path(game).stem
-    name = core.RE_TAG.sub("", stem).strip()
-    return f"{DEVICE_ROOT}/{name if name not in ('', '.', '..') else stem}"
-
-
-def push_command(python_exe: str, repo_dir: Path, record: dict, serial: str = "") -> list[str]:
-    """The copy to the phone a build with Copy to the phone runs at its end, for a pack that is already built."""
-    cmd = [python_exe, str(repo_dir / "peanuts" / "scripts" / "push-pack.py"), record["pack"]]
-    if record.get("game") and Path(record["game"]).exists():
-        cmd += ["--game", record["game"], "--dest", device_folder(record["game"], record.get("kind", ""))]
-    if serial:
-        cmd += ["--serial", serial]
-    return cmd
-
-
 def delete_pack(record: dict) -> None:
     """Deletes the pack folder only; never a game file or a folder the pack was built from."""
     pack = Path(record["pack"])
@@ -223,6 +202,7 @@ class Library(QObject):
         super().__init__(backend)
         self.backend = backend
         self._busy = ""  # "": nothing runs; copy, export, remove
+        self._copying: dict = {}  # the copy to the phone: done, total, words
         self._cover_number = 0
         self._records, existed = load(library_file())
         if not existed:  # the first start: the packs built before the library, once
@@ -230,10 +210,14 @@ class Library(QObject):
             self._save()
         self._states: dict[str, tuple[str, str]] = {}
         self._profiles_state = ""
+        self._moves = Moves(self)
         backend.packBuilt.connect(self.add)
         backend.profilesChanged.connect(self._profiles_changed)
 
     busy = Property(str, lambda self: self._busy, notify=busyChanged)
+    moves = Property(QObject, lambda self: self._moves, constant=True)
+    copyingChanged = Signal()
+    copying = Property("QVariantMap", lambda self: self._copying, notify=copyingChanged)
 
     @Property("QVariantList", notify=packsChanged)
     def packs(self) -> list:
@@ -317,23 +301,34 @@ class Library(QObject):
         if not record or self._busy or self.backend._job:
             return
         b = self.backend
-        cmd = push_command(sys.executable, b.repo_dir, record, b.options.get("serial", ""))
         self._set_busy("copy")
-        b.log.add("$ " + subprocess.list2cmdline(cmd))
+        b.log.add(f"Copying to the phone: {record['pack']}")
+
+        def shown(p: dict) -> None:
+            words = transfers.speed_words(p) or ("Checking what is on the phone" if p["step"] == "check" else "")
+            b._call.emit(lambda: self._set_copying({"done": p["done"], "total": p["total"], "words": words}))
 
         def work():
-            return run_quiet(cmd, cwd=str(b.repo_dir), env=core.tool_env(b.repo_dir))
+            game = record.get("game") or ""
+            return transfers.to_phone(b.options.get("serial", ""), Path(record["pack"]), Path(game) if game and Path(game).exists() else None,
+                                      devices.bundled_adb(b.repo_dir), progress=shown)
 
         def then(got) -> None:
             self._set_busy("")
-            if isinstance(got, Exception) or got.returncode != 0:
-                for line in ([f"[ERROR] {got}"] if isinstance(got, Exception) else (got.stdout + got.stderr).splitlines()):
-                    b.log.add(line)
-                b.toast.emit("The pack was not copied. Check the cable and that USB debugging is allowed")
+            self._set_copying({})
+            if isinstance(got, Exception):
+                b.log.add(f"[ERROR] {got}")
+                b.toast.emit(f"The pack was not copied. {got}" if isinstance(got, transfers.TransferError)
+                             else "The pack was not copied. Check the cable and that USB debugging is allowed")
             else:
-                b.toast.emit("Copied to the phone")
+                b.log.add(f"Copied {got['files']} changed files ({transfers.size_words(got['sent'])}) in {got['took']:.0f} s.")
+                b.toast.emit("Copied to the phone" + (f". {got['note']}" if got.get("note") else ""))
 
         b._work(work, then)
+
+    def _set_copying(self, value: dict) -> None:
+        self._copying = value
+        self.copyingChanged.emit()
 
     @Slot(str, "QVariant")
     def exportTo(self, ident: str, url) -> None:
@@ -394,6 +389,73 @@ class Library(QObject):
             return
         self._set_busy("remove")
         self.backend._work(lambda: delete_pack(record), then)
+
+
+class Moves(QObject):
+    """Move to the PC (docs/plan/transfers.md): pull game files, check them on both sides, and only then ask whether they
+    go from the device. The device's games call start(); the window shows question and calls answer()."""
+
+    changed = Signal()
+
+    def __init__(self, library: Library) -> None:
+        super().__init__(library)
+        self.backend = library.backend
+        self._state: dict = {}  # busy, question, detail, serial, package, name, moved
+
+    state = Property("QVariantMap", lambda self: {k: v for k, v in self._state.items() if k != "moved"}, notify=changed)
+
+    def folder(self) -> Path:
+        """Where moved games go: Moved from devices, beside the library's packs."""
+        return Path(self.backend._prefs["output"] or core.data_dir()) / "Moved from devices"
+
+    def _set(self, **values) -> None:
+        self._state = {**self._state, **values}
+        self.changed.emit()
+
+    @Slot(str, str, str, "QVariantList")
+    def start(self, serial: str, package: str, name: str, paths: list) -> None:
+        if self._state.get("busy"):
+            return
+        self._state = {"busy": "move", "serial": serial, "package": package, "name": name}
+        self.changed.emit()
+
+        def shown(p: dict) -> None:
+            self.backend._call.emit(lambda: self._set(words=transfers.speed_words(p)))
+
+        def then(got) -> None:
+            if isinstance(got, Exception):
+                self._state = {}
+                self.changed.emit()
+                self.backend.toast.emit(f"Nothing was moved. {got}")
+                return
+            failed = [Path(o["device"]).name for o in got if not o["ok"]]
+            if not any(o["ok"] for o in got):
+                self._state = {}
+                self.changed.emit()
+                self.backend.toast.emit("The copies on the PC did not check out. The files stay on the device")
+                return
+            self._set(busy="", words="", moved=got, question=transfers.removal_question(got, name),
+                      detail=(f"{', '.join(failed)} did not check out and stays on {name}. " if failed else "")
+                      + f"The PC's copy is in {self.folder()}.")
+
+        self.backend._work(lambda: transfers.move_to_pc(serial, [str(p) for p in paths], self.folder(), progress=shown, name=name), then)
+
+    @Slot(bool)
+    def answer(self, remove: bool) -> None:
+        moved, st = self._state.get("moved") or [], self._state
+        self._state = {}
+        self.changed.emit()
+        if not remove:
+            return
+        items = [{"path": o["device"], "size": o["size"], "mtime": o["mtime"]} for o in moved if o["ok"]]
+
+        def then(got) -> None:
+            if isinstance(got, Exception):
+                self.backend.toast.emit(f"Nothing was removed. {got}")
+            else:
+                self.backend.toast.emit(f"Removed {len(got)} game files from {st['name']}")
+
+        self.backend._work(lambda: transfers.remove(st["serial"], st["package"], items), then)
 
 
 def size_words(n: int) -> str:

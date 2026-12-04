@@ -98,6 +98,18 @@ Column {
         Push { text: "Remove"; kind: "danger"; enabled: backend.library.busy === ""; onClicked: details.removeWanted() }
     }
 
+    Column {
+        visible: backend.library.busy === "copy"
+        width: parent.width
+        spacing: 8
+        Strip {
+            width: parent.width
+            counted: (backend.library.copying.total || 0) > 0
+            fraction: counted ? backend.library.copying.done / backend.library.copying.total : 0
+        }
+        Words { style: "small"; text: backend.library.copying.words || "" }
+    }
+
     function builtWith() {
         if (p.before)
             return "Built before the library"

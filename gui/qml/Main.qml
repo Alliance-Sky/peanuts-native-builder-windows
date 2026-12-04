@@ -175,6 +175,35 @@ Window {
         onOpened: stay.forceActiveFocus()
     }
 
+    // ---- Move to the PC: game files from a device, removed there only once the PC's copy checked out ----
+    Popup {
+        id: moved
+        readonly property var move: backend.library.moves.state
+        visible: !!move.question
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(500, window.width - 48)
+        padding: 24
+        modal: true
+        closePolicy: Popup.NoAutoClose
+        Overlay.modal: Rectangle { color: "#8C000000" }
+        background: Rectangle { radius: 24; color: Look.card; border.color: Look.cardStroke; border.width: 1 }
+        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Look.enter } }
+        contentItem: Column {
+            spacing: 10
+            Words { width: parent.width; style: "heading"; text: moved.move.question || "" }
+            Words { width: parent.width; style: "body"; color: Look.text2; text: moved.move.detail || "" }
+            Flow {
+                width: parent.width
+                topPadding: 10
+                spacing: 10
+                layoutDirection: Qt.RightToLeft
+                Push { text: "Remove from " + (moved.move.name || "the device"); kind: "danger"; onClicked: backend.library.moves.answer(true) }
+                Push { id: keepThem; text: "Keep them there"; kind: "primary"; onClicked: backend.library.moves.answer(false) }
+            }
+        }
+        onOpened: keepThem.forceActiveFocus()
+    }
+
     // ---- Pickers ----
     FileDialog {
         id: files

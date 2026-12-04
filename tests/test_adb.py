@@ -12,6 +12,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gui"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import adb
+import fake_adb
 from fake_adb import THOR, FakeAdb
 
 SERIAL = "7f4b4626"
@@ -85,12 +86,39 @@ class AdbClientTest(unittest.TestCase):
         self.assertEqual(seen, [[], [SERIAL]])
 
     def test_files_go_both_ways_with_their_time(self) -> None:
+        for features, words in (("", ("SEND", "RECV")), ("shell_v2,sendrecv_v2", ("SND2", "RCV2")), (fake_adb.FEATURES, ("SND2", "RCV2"))):
+            with self.subTest(features=features):
+                self.tmp = Path(tempfile.mkdtemp())
+                fake = self.files_both_ways(features)
+                self.assertTrue(any(r.startswith(f"sync:{words[0]} ") for r in fake.requests))
+                self.assertTrue(any(r.startswith(f"sync:{words[1]} ") for r in fake.requests))
+                self.assertEqual(fake.compressed > 0, "zstd" in features)
+
+    def test_many_files_through_one_connection(self) -> None:
+        pc = self.tmp / "pc"
+        pc.mkdir()
+        for i in range(5):
+            (pc / f"{i}.bin").write_bytes(os.urandom(70_000 + i))
+        with FakeAdb(self.tmp / "device") as fake:
+            fake.path("/sdcard/x").mkdir(parents=True)
+            with adb.Sync(SERIAL) as s:
+                for i in range(5):
+                    s.push(pc / f"{i}.bin", f"/sdcard/x/{i}.bin")
+                self.assertEqual(sorted(e[0] for e in s.listdir("/sdcard/x")), [f"{i}.bin" for i in range(5)])
+                s.pull("/sdcard/x/3.bin", pc / "back.bin")
+        self.assertEqual((pc / "back.bin").read_bytes(), (pc / "3.bin").read_bytes())
+        for i in range(5):
+            self.assertEqual(fake.path(f"/sdcard/x/{i}.bin").read_bytes(), (pc / f"{i}.bin").read_bytes())
+        self.assertEqual(sum(r == "sync:" for r in fake.requests), 1)
+
+    def files_both_ways(self, features: str) -> FakeAdb:
         local = self.tmp / "pc" / "pack.tsv"
         local.parent.mkdir()
         local.write_bytes(b"format\t1\n" * 20000)  # more than one 64 KiB block
         os.utime(local, (1_700_000_000, 1_700_000_000))
         steps = []
         with FakeAdb(self.tmp / "device") as fake:
+            fake.features = features
             fake.path("/sdcard/Peanut Roms").mkdir(parents=True)
             adb.push(SERIAL, local, "/sdcard/Peanut Roms/pack.tsv", progress=steps.append)
             self.assertEqual(fake.path("/sdcard/Peanut Roms/pack.tsv").read_bytes(), local.read_bytes())
@@ -109,6 +137,7 @@ class AdbClientTest(unittest.TestCase):
         self.assertGreater(len(steps), 1)
         self.assertFalse((self.tmp / "pc" / "nothing").exists())
         self.assertFalse((self.tmp / "pc" / "nothing.part").exists())
+        return fake
 
 
 if __name__ == "__main__":
