@@ -322,7 +322,7 @@ class Library(QObject):
                              else "The pack was not copied. Check the cable and that USB debugging is allowed")
             else:
                 b.log.add(f"Copied {got['files']} changed files ({transfers.size_words(got['sent'])}) in {got['took']:.0f} s.")
-                b.toast.emit("Copied to the phone")
+                b.toast.emit("Copied to the phone" + (f". {got['note']}" if got.get("note") else ""))
 
         b._work(work, then)
 

@@ -22,6 +22,7 @@ class FakeApp:
         self.root, self.package, self.game, self.has_control = root, package, game, has_control
         self.front = front or f"{package}/dev.nxnative.android.MainActivity"
         self.status = root / control.app_dir(package).lstrip("/") / "ctl" / "status.json"
+        self.knows: dict = {}  # what else the app writes into every status.json (folders, library)
 
     def __call__(self, serial: str, command: str) -> tuple[str, str, int]:
         words = shlex.split(command)
@@ -39,7 +40,7 @@ class FakeApp:
                 return "", f"Error type 3\nError: Activity class {{{words[3]}}} does not exist.\n", 0
             extras = dict(zip(words[5::3], words[6::3]))  # -e key value, from after -n <component>
             self.status.parent.mkdir(parents=True, exist_ok=True)
-            self.status.write_text(json.dumps({"schema": 1, "app": {"package": self.package},
+            self.status.write_text(json.dumps({"schema": 1, "app": {"package": self.package}, **self.knows,
                                                "last_result": {"id": extras["id"], "cmd": extras["cmd"], "ok": True, "pending": False,
                                                                "data": {k: v for k, v in extras.items() if k not in ("id", "cmd")}}}), encoding="utf-8")
             return "Starting: Intent { cmp=... }\n", "", 0

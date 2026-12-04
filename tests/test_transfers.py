@@ -51,8 +51,10 @@ class TransfersTest(unittest.TestCase):
         self.status({})
 
     def status(self, extra: dict) -> None:
+        """What the app knows: it writes it into status.json at every command; the file is there already too."""
+        self.app.knows = {"app": {"package": TEST, "folders": {"game": {"path": ROOT, "free": 1}}}, **extra}
         self.app.status.parent.mkdir(parents=True, exist_ok=True)
-        self.app.status.write_text(json.dumps({"schema": 1, "app": {"folders": {"game": {"path": ROOT, "free": 1}}}, **extra}), encoding="utf-8")
+        self.app.status.write_text(json.dumps({"schema": 1, **self.app.knows}), encoding="utf-8")
 
     def sent(self) -> list[str]:
         return [r.split(" ", 1)[1] for r in self.fake.requests if r.startswith("sync:SND2 ") or r.startswith("sync:SEND ")]
@@ -80,9 +82,9 @@ class TransfersTest(unittest.TestCase):
     def test_scan_is_sent_after_the_copies(self) -> None:
         transfers.copy_game(SERIAL, TEST, self.pack, self.nup)
         order = [r for r in self.fake.requests if r.startswith("sync:SND2 ") or r.startswith("shell:am start")]
-        self.assertTrue(order[-1].startswith("shell:am start"))
+        self.assertIn("-e cmd status", order[0])  # where the app keeps things, asked before anything is sent
         self.assertIn("-e cmd scan", order[-1])
-        self.assertEqual(sum(r.startswith("shell:am start") for r in order), 1)
+        self.assertEqual(sum(r.startswith("shell:am start") for r in order), 2)
 
     def test_a_second_copy_sends_only_what_changed(self) -> None:
         transfers.copy_game(SERIAL, TEST, self.pack, self.nup)
@@ -134,6 +136,35 @@ class TransfersTest(unittest.TestCase):
         self.same(self.pack / "pack.tsv", f"{own}/pack.tsv")
         self.same(self.nup, f"{ROOT}/Old name [{TID}].nup")  # the game stays where the app has it
         self.assertFalse(self.fake.path(BESIDE).exists())
+
+    def test_the_app_is_asked_where_its_pack_is(self) -> None:
+        self.app.status.unlink()  # an app that only played has written no status.json
+        build = f"/sdcard/Games/builds/{TID}/pack"
+        self.app.knows = {"app": {"package": TEST, "folders": {"game": {"path": ROOT}}}, "library": [{"title_id": TID, "pack": build}]}
+        self.fake.path(build).mkdir(parents=True)
+        (self.fake.path(build) / "old.bin").write_bytes(b"old")
+        got = transfers.copy_game(SERIAL, TEST, self.pack, self.nup)
+        self.same(self.pack / "pack.tsv", f"{build}/pack.tsv")
+        self.assertFalse(self.fake.path(f"{build}/old.bin").exists())
+        self.assertFalse(self.fake.path(BESIDE).exists())
+        self.assertEqual((got["asked"], got["note"]), (True, ""))
+
+    def test_without_an_answer_the_pack_goes_beside_the_game_and_says_so(self) -> None:
+        self.app.status.unlink()
+        self.app.has_control = False
+        got = transfers.copy_game(SERIAL, TEST, self.pack, self.nup)
+        self.same(self.pack / "pack.tsv", f"{BESIDE}/pack.tsv")
+        self.assertEqual(got["asked"], False)
+        self.assertIn("beside the game", got["note"])
+
+    def test_with_another_apps_game_in_front_the_file_as_it_is(self) -> None:
+        own = control.app_dir(TEST) + f"/packs/{TID}"
+        self.status({"library": [{"title_id": TID, "pack": own}]})
+        self.app.front = "dev.nxnative.android.peanuts/dev.nxnative.android.GameActivity"
+        got = transfers.copy_game(SERIAL, TEST, self.pack, self.nup)
+        self.same(self.pack / "pack.tsv", f"{own}/pack.tsv")
+        self.assertEqual((got["asked"], got["scanned"]), (False, False))
+        self.assertFalse([r for r in self.fake.requests if r.startswith("shell:am start")])  # no command to any app
 
     def test_not_enough_space(self) -> None:
         self.fake.free = 500_000

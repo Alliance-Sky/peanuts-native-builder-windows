@@ -798,6 +798,9 @@ class Backend(QObject):
                                     "stopped": stopped})
             else:
                 self._log.add(f"Copied {got['files']} changed files ({transfers.size_words(got['sent'])}) in {got['took']:.0f} s.")
+                if got.get("note"):
+                    self._log.add(f"[YELLOW] {got['note']}.")
+                    self.toast.emit(got["note"])
                 self._build_end(0)
 
         self._work(work, then)

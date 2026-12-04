@@ -3,7 +3,9 @@
 
     copy_game(serial, package, pack, game=None, *, progress=None, stop=None, battery_ok=False, scan=True, name="the device") -> dict
         The pack, and the game (.nup with its icon, or a dump's base/exefs, newest updates/<V> and dlc) to the places the app
-        reads. Returns {"title_id", "sent" (bytes), "files" (sent), "took" (s), "speed" (bytes/s), "places", "scanned"}.
+        reads, which it asks the app for first (status). Returns {"title_id", "sent" (bytes), "files" (sent), "took" (s),
+        "speed" (bytes/s), "places", "scanned", "asked" (the app answered status), "note" (words for the screen, "" or why
+        the pack went beside the game)}.
     remove(serial, package, items, *, status=None) -> list[str]
         Removes confirmed items ({"path", "size", "mtime"} as stat gave them when the user confirmed), each by its exact path
         and only while it is still exactly as it was. Returns the paths removed.
@@ -314,7 +316,8 @@ def copy_game(serial: str, package: str, pack: Path, game: Path | None = None, *
     if control.game_running(serial, package):
         raise control.GameRunning("A game is running on the device. The PC waits until it is closed.")
     title = title_of(pack)
-    goes = places(control.read_status(serial, package), title, game)
+    status, asked = _status(serial, package)
+    goes = places(status, title, game)
     goes[0] = (pack, goes[0][1], True)
     for _local, remote, _folder in goes:
         device_path(remote)
@@ -393,7 +396,19 @@ def copy_game(serial: str, package: str, pack: Path, game: Path | None = None, *
         except adb.AdbError:  # the copy is done; the app finds it at its next scan
             scanned = False
     return {"title_id": title, "sent": total, "files": sent_files, "took": took, "speed": total / took if took else 0.0,
-            "places": [p["remote"] for p in plans], "scanned": scanned}
+            "places": [p["remote"] for p in plans], "scanned": scanned, "asked": asked,
+            "note": "" if status else "The app did not say where it keeps its packs, so the pack went beside the game"}
+
+
+def _status(serial: str, package: str) -> tuple[dict | None, bool]:
+    """(the app's status, whether it is fresh). The app writes status.json only after a command of its process, so a file
+    may be missing or old: ask for it with status first. While a game is in front, or for an app without the control
+    interface, the file as it is (None when there is none)."""
+    try:
+        control.send(serial, package, "status")
+        return control.read_status(serial, package), True
+    except adb.AdbError:  # GameRunning, NoControl, no answer
+        return control.read_status(serial, package), False
 
 
 def _check(serial: str, sync: adb.Sync, p: dict, at) -> None:
