@@ -69,10 +69,10 @@ The rules in [../specs/README.md](../specs/README.md#rules-for-every-10-change) 
 4. Whether **Prepare** in the app (`ctl prepare`) builds a pack from a `.nup` without `prod.keys`. This decides whether games only the device can build need keys on the device.
 5. Measure the adb copy speed over USB 2 and USB 3. The time estimates use these numbers.
 
-## Open questions for the owner
+## Decisions
 
-1. **When a device connects:** show what it needs (proposed default), or bring it up to date without asking?
-2. **Game files on devices:** only **Move to the PC** (copy, check, then remove after asking; proposed), or also plain delete when the PC has no copy?
-3. **The app additions (1.3):** show them to the Peanuts Native maintainers now, or once 1.1 is out and shows the idea works (proposed)?
-4. **Installing the app from the PC (1.2):** only the official release of the builder's Peanuts Native version (proposed), or any APK the user drops on a device?
-5. **The name:** does it stay "Peanuts Native Builder" through 1.2?
+1. **When a device connects, the PC shows what it needs.** It does not start on its own. People also plug a device in just to charge it, and a surprise 25-minute build or a 10 GB copy at that moment is not wanted. **Bring it up to date without asking** stays a setting for those who want it ([devices.md](devices.md)).
+2. **Game files on a device are only ever moved to the PC.** The PC never deletes them outright. A `.nsp` on the phone may be the only copy, and deleting it cannot be undone. The PC removes such a file only after it holds a copy it has checked ([transfers.md](transfers.md)). If there is no room on the PC, the move stops and says how much is needed. Anyone who wants the file gone anyway can delete it on the device.
+3. **The app additions go to the app's maintainers once 1.1 is released.** 1.1 and 1.2 do not need them. A released 1.1 that already works through the control interface shows what the additions are for, and the proposal can then be made from real use ([app-additions.md](app-additions.md)).
+4. **The PC installs only the official Peanuts Native release of the builder's own version.** Its packs fit that version, and that APK's hash is in the builder's `release.json`. An app signed with another key cannot be updated in place anyway. Developers install their test builds with adb as before ([setup.md](setup.md)).
+5. **The name stays "Peanuts Native Builder" through 1.2.** Renaming touches the installer's AppId (which self-update relies on), the data folder (`%LOCALAPPDATA%\PeanutsNativeBuilder`), the release titles and the repository. It is looked at again once 1.2 is out ([later.md](later.md#a-name-of-its-own)).

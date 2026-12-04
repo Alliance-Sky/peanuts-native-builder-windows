@@ -45,6 +45,7 @@ Part of 1.1.
   2. It checks the SHA-256 on both sides and adds the files to the library.
   3. Only then does it ask "Remove 14.2 GB of game files from the Thor? The PC has a checked copy."
   4. A file whose check fails stays on the device.
+  5. If the PC has no room, the move stops before it begins, with "Needs 14.2 GB more on the PC". The PC never deletes game files it has no checked copy of (decision 2 in [README.md](README.md#decisions)).
 - **Game files the PC already has.** When the PC has the same file (same name, size and SHA-256), the item says **Remove from the device**, and it asks first.
 
 ## Records

@@ -14,7 +14,7 @@ Part of 1.2. Uses adb and the app's control interface; needs nothing new in the 
    - **No app on the device.** The PC installs the APK of the Peanuts Native version this builder is based on. It downloads the APK from that version's release once and checks it against the SHA-256 in the builder's own `release.json`: the release workflow records the APK's name and hash there ([../specs/versioning.md](../specs/versioning.md) gets a `peanuts_apk` entry).
    - **An older app.** It is updated in place.
    - **An app signed with another key.** It cannot be updated in place. The PC says so and changes nothing. It never uninstalls.
-   - **The user's own APK.** Whether the user may drop their own APK on the device instead is open question 4 in [README.md](README.md).
+   - **Only the official release.** The PC installs nothing else (decision 4 in [README.md](README.md#decisions)). Developers install their test builds with adb as before.
 3. **The app's first start.**
    - The PC opens the app. Its first start (permission to read files, a game folder) happens on the device, and the PC shows what to pick: "Allow access to all files", then "Game folder: Peanut Roms".
    - The PC waits until `status.json` › `app.folders.game` is set, then opens Settings › Library for a check (`nav -e to settings -e section Library`).
