@@ -1,6 +1,6 @@
 <!-- Developed by @davdxpx -->
-<!-- The text of every release; the workflow fills in the Peanuts Native version, the upstream commit and the checksums. -->
-Builds Peanuts Native packs on a Windows PC, for **Peanuts Native {version}**. Everything it needs comes with it: Python, the packer, the shader translator, .NET and adb. You bring your own `prod.keys` and your own game files.
+<!-- The text of every release; the workflow fills in the builder version, the Peanuts Native version, the upstream commit and the checksums. -->
+**Peanuts Native Builder {builder}**, based on **Peanuts Native {version}**. It builds Peanuts Native packs on a Windows PC. Everything it needs comes with it: Python, the packer, the shader translator, .NET and adb. You bring your own `prod.keys` and your own game files.
 
 ## Download
 
