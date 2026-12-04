@@ -125,6 +125,7 @@ class InventoryTest(unittest.TestCase):
         self.assertEqual({x["action"] for x in inv["leftovers"] if x["kind"] == "game"}, {"move"})
         self.assertEqual({x["action"] for x in inv["leftovers"] if x["kind"] != "game"}, {"clean"})
         self.assertTrue(all(x["size"] for x in inv["leftovers"]))
+        self.assertTrue(all(x["stat"]["mtime"] > 0 for x in inv["leftovers"]))  # read with the inventory, for Clean up
 
     def test_game_files_next_to_a_game_that_is_not_ready_stay(self) -> None:
         inv, _ = self.read()
@@ -212,10 +213,11 @@ class DescribeTest(unittest.TestCase):
                                             "pack_info": {"packer": PACKER, "made_by": made}, "version": 1, "sizes": {"game": 1 << 30, "pack": 0}}
         return {"package": PKG, "stale": "", "note": "", "app": {"version": PEANUTS, "folders": {"game": {"path": ROMS}}},
                 "games": [game(A, "ready", "Peanuts Native Builder 1.1.0"), game(B, "build"), game(C, "ready", "app 0.1.11"), game(D, "build")],
-                "leftovers": [{"path": f"{ROMS}/x.tmp", "kind": "tmp", "action": "clean", "size": 300 << 20},
-                              {"path": f"{APP}/packs/{A}", "kind": "second", "action": "clean", "size": 200 << 20},
-                              {"path": f"/storage/emulated/0/Builds/{A}/pack", "kind": "second", "action": "clean", "size": 900 << 20},
-                              {"path": f"{ROMS}/{A}.nsp", "kind": "game", "action": "move", "size": 6 << 30}], **kw}
+                "leftovers": [{"path": f"{ROMS}/x.tmp", "kind": "tmp", "action": "clean", "size": 300 << 20, "stat": {"size": 1, "mtime": 5}},
+                              {"path": f"{APP}/packs/{A}", "kind": "second", "action": "clean", "size": 200 << 20, "stat": {"size": 1, "mtime": 5}},
+                              {"path": f"/storage/emulated/0/Builds/{A}/pack", "kind": "second", "action": "clean", "size": 900 << 20, "stat": {"size": 1, "mtime": 5}},
+                              {"path": f"{ROMS}/{A}.nsp", "kind": "game", "action": "move", "size": 6 << 30, "stat": {"size": 1, "mtime": 5}},
+                              {"path": f"{ROMS}/y.tmp", "kind": "tmp", "action": "clean", "size": 1 << 20, "stat": None}], **kw}
 
     def test_the_lines_and_the_rows(self) -> None:
         f = inventory.describe(self.inv(), PEANUTS, PACKER, "", {C: 2}, {})
@@ -227,7 +229,8 @@ class DescribeTest(unittest.TestCase):
     def test_clean_up_offers_only_the_folders_the_pc_looks_after(self) -> None:
         f = inventory.describe(self.inv(), PEANUTS, PACKER, "", {}, {})
         self.assertEqual([(x["kind"], x["clean"], x["action"]) for x in f["leftovers"]],
-                         [("tmp", True, "clean"), ("second", True, "clean"), ("second", False, ""), ("game", False, "move")])
+                         [("tmp", True, "clean"), ("second", True, "clean"), ("second", False, ""), ("game", False, "move"),
+                          ("tmp", False, "")])  # its stat is unknown: Clean up could not tell whether it changed
 
     def test_nothing_to_do_and_a_stale_read(self) -> None:
         inv = self.inv(leftovers=[])

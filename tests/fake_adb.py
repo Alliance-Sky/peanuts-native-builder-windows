@@ -347,6 +347,14 @@ class FolderShell:
         lines += [f"/dev/fuse {self.size >> 10} {(self.size - self.free) >> 10} {self.free >> 10} 69% {name}\n" for name in words[2:]]
         return "".join(lines), "", 0
 
+    def _stat(self, words: list[str]) -> tuple[str, str, int]:
+        out = []
+        for name in words[3:]:  # stat -c '%s %Y %n' <paths>
+            p = self.path(name)
+            if p.exists():
+                out.append(f"{p.stat().st_size if p.is_file() else 4096} {int(p.stat().st_mtime)} {name}\n")
+        return "".join(out), "", 0
+
     def _dumpsys(self, words: list[str]) -> tuple[str, str, int]:
         return "Current Battery Service state:\n" + "".join(f"  {k}: {v}\n" for k, v in self.battery.items()), "", 0
 

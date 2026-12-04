@@ -324,7 +324,8 @@ class DevicesTests(unittest.TestCase):
         shell = lambda t, c: device(t, c) if c.split()[0] in ("getprop", "pm") or c.startswith("dumpsys package") else folder(t, c)
         for path, text in ((f"{ROMS}/Game One [0100000000A10000][v65536].nup", "n" * 4096), (f"{ROMS}/0100000000A10000-work/android-pack/pack.tsv",
                            "title_id\t0100000000A10000\nversion\t65536\nmade_by\tPeanuts Native Builder 1.1.0\n"),
-                           (f"{ROMS}/Game Two [0100000000A20000][v0].nup", "n"), (f"{ROMS}/Copy.nup.tmp", "t" * 3000)):
+                           (f"{ROMS}/Game Two [0100000000A20000][v0].nup", "n"), (f"{ROMS}/Copy.nup.tmp", "t" * 3000),
+                           (f"{ROMS}/Again.nup.tmp", "t" * 100)):
             (self.case / path.lstrip("/")).parent.mkdir(parents=True, exist_ok=True)
             (self.case / path.lstrip("/")).write_text(text, encoding="utf-8")
         self.hub.deviceReady.connect(self.backend.watch.look)
@@ -333,15 +334,19 @@ class DevicesTests(unittest.TestCase):
             self.look()
             self.wait(lambda: self.hub.extra.get(SERIAL, {}).get("findings") is not None)
             card, lines = self.card(), self.hub.panel["rows"][0]["lines"]
-            tmp = self.case / ROMS.lstrip("/") / "Copy.nup.tmp"
+            tmp, again = self.case / ROMS.lstrip("/") / "Copy.nup.tmp", self.case / ROMS.lstrip("/") / "Again.nup.tmp"
+            again.write_text("t" * 200, encoding="utf-8")  # a copy that runs again after the read: it changed
+            os.utime(again, (time.time() + 60, time.time() + 60))
             fake.shell = files(fake, other=shell)  # transfers' rm on the folder
-            self.backend.watch.cleanUp(SERIAL)  # after its question: through transfers.remove
+            self.backend.watch.cleanUp(SERIAL, card["leftovers"])  # after its question: what it showed, through transfers.remove
             self.wait(lambda: not tmp.exists() and self.hub.busy == "")
-            self.wait(lambda: not self.card()["leftovers"])  # it looked again
+            self.wait(lambda: [x["name"] for x in self.card()["leftovers"]] == ["Again.nup.tmp"])  # it looked again
+        self.assertTrue(again.exists())  # changed since the question: it stays
         self.assertTrue((self.case / ROMS.lstrip("/") / "Game Two [0100000000A20000][v0].nup").exists())
         self.assertEqual([(g["name"], g["state"]) for g in card["games"]], [("Game One", "ready"), ("Game Two", "build")])
         self.assertIn("Built on the PC", card["games"][0]["line"])
-        self.assertEqual([(x["name"], x["clean"]) for x in card["leftovers"]], [("Copy.nup.tmp", True)])
+        self.assertEqual([(x["name"], x["clean"]) for x in card["leftovers"]], [("Again.nup.tmp", True), ("Copy.nup.tmp", True)])
+        self.assertEqual(card["leftovers"][1]["stat"]["size"], 3000)
         self.assertEqual(lines, ["1 game needs a build", "1 MB of leftovers"])
         self.assertEqual(card["line"], "1 game needs a build")
         self.assertEqual(self.saved()[0]["inventory"]["games"][1]["state"], "build")  # kept while it is away

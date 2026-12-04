@@ -103,6 +103,16 @@ def parse_df(text: str, paths: list[str]) -> list[dict]:
     return [{"path": p, "size": int(r[1]) * 1024, "free": int(r[3]) * 1024} for p, r in zip(paths, rows) if r[1].isdigit() and r[3].isdigit()]
 
 
+def parse_stat(text: str) -> dict[str, dict]:
+    """{path: {size, mtime}} from stat -c '%s %Y %n'."""
+    found = {}
+    for line in text.splitlines():
+        parts = line.split(" ", 2)
+        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
+            found[_norm(parts[2])] = {"size": int(parts[0]), "mtime": int(parts[1])}
+    return found
+
+
 def parse_battery(text: str) -> dict:
     values = dict(line.strip().split(": ", 1) for line in text.splitlines() if ": " in line)
     level = int(values["level"]) if values.get("level", "").isdigit() else None
@@ -177,6 +187,10 @@ def _read(serial: str, package: str, clock: _Clock) -> dict:
         g["sizes"] = {k: sizes.get(g[k]) for k in ("game", "pack")}
     for x in inv["leftovers"]:
         x["size"] = sizes.get(x["path"])
+    # each leftover as it is now: Clean up removes it only while it is still exactly so (transfers.remove)
+    stats = parse_stat(clock.sh(serial, f"stat -c '%s %Y %n' {_q(x['path'] for x in inv['leftovers'])} 2>/dev/null").out) if inv["leftovers"] else {}
+    for x in inv["leftovers"]:
+        x["stat"] = stats.get(x["path"])
     inv["space"] = parse_df(clock.sh(serial, f"df -k {_q(roots)}").out, roots)
     saves: dict[str, dict] = {}
     for line in clock.sh(serial, f"find {shlex.quote(app_dir + '/saves')} -type f -exec stat -c '%Y %s %n' {{}} + 2>/dev/null").out.splitlines():
@@ -343,11 +357,13 @@ def describe(inv: dict, peanuts: str, packer: str, shader_chain: str, pc: dict[s
                       "line": " · ".join(w for w in (s["label"], s["why"] or made) if w)})
     leftovers = []
     for x in inv.get("leftovers", []):
-        clean = x["action"] == "clean" and any(x["path"].startswith(d + "/") for d in managed)
+        known = x.get("stat")  # without it, Clean up could not tell whether it changed after the question
+        clean = x["action"] == "clean" and bool(known) and any(x["path"].startswith(d + "/") for d in managed)
         parts = PurePosixPath(x["path"]).parts
         name = "/".join(parts[-2:]) if x["kind"] in ("orphan", "second") else parts[-1]  # a pack folder says little without its parent
         leftovers.append({"path": x["path"], "name": name, "kind": x["kind"], "words": KIND_WORDS[x["kind"]],
                           "size": x.get("size") or 0, "sizeWords": size_words(x.get("size") or 0), "clean": clean,
+                          "stat": known or {}, "when": time.strftime("%d %b %Y, %H:%M", time.localtime(known["mtime"])).lstrip("0") if known else "",
                           "action": "clean" if clean else x["action"] if x["action"] == "move" else ""})
     count = lambda key: sum(1 for g in games if g["state"] == key)
     clean_size = sum(x["size"] for x in leftovers if x["clean"])
@@ -469,20 +485,21 @@ class Watch(QObject):
 
             self.b._work(work, then)
 
-    @Slot(str)
-    def cleanUp(self, serial: str) -> None:
-        """Clean up, after its question: the leftovers it listed, each only while it is still as it was (transfers.remove)."""
+    @Slot(str, "QVariantList")
+    def cleanUp(self, serial: str, shown: list) -> None:
+        """Clean up, after its question: the leftovers the question showed, with the size and time they had when the inventory read
+        them. transfers.remove takes each only while it is still exactly so: nothing is stat'ed again here."""
         transport, record = self.hub._transport(serial), self.hub.records.get(serial)
-        findings = self.hub.extra.get(serial, {}).get("findings") or {}
-        paths = [x["path"] for x in findings.get("leftovers", []) if x.get("clean")]
-        if not transport or not record or not paths or self.hub.busy:
+        items = [{"path": x["path"], "size": x["stat"]["size"], "mtime": x["stat"]["mtime"]}
+                 for x in shown if x.get("clean") and (x.get("stat") or {}).get("mtime") is not None]
+        paths = [x["path"] for x in items]
+        if not transport or not record or not items or self.hub.busy:
             return
         self.hub._set_busy("clean")
         package = record["app"]
 
         def work():
             import transfers
-            items = [{"path": p, "size": s[1], "mtime": s[2]} for p in paths if (s := adb.stat(transport, p))]
             return transfers.remove(transport, package, items)
 
         def then(got) -> None:

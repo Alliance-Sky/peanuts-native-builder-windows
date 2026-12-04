@@ -255,7 +255,7 @@ AppPage {
                     required property var modelData
                     width: parent.width
                     style: "small"
-                    text: modelData.sizeWords + "  ·  " + modelData.path
+                    text: modelData.sizeWords + "  ·  " + modelData.when + "  ·  " + modelData.path
                     wrapMode: Text.WrapAnywhere
                 }
             }
@@ -264,7 +264,7 @@ AppPage {
                 spacing: 10
                 anchors.right: parent.right
                 Push { id: keepFiles; text: "Cancel"; kind: "soft"; onClicked: cleanUp.close() }
-                Push { text: "Remove"; kind: "danger"; onClicked: { backend.watch.cleanUp(cleanUp.card.serial); cleanUp.close() } }
+                Push { text: "Remove"; kind: "danger"; onClicked: { backend.watch.cleanUp(cleanUp.card.serial, cleanUp.files); cleanUp.close() } }
             }
         }
         onOpened: keepFiles.forceActiveFocus()
