@@ -18,14 +18,17 @@ SERIAL, TEST = "7f4b4626", "dev.nxnative.android.test.peanuts"
 class FakeApp:
     """The app's side of the control interface: am start writes status.json the way the app does."""
 
-    def __init__(self, root: Path, package: str = TEST, game: bool = False, has_control: bool = True) -> None:
+    def __init__(self, root: Path, package: str = TEST, game: bool = False, has_control: bool = True, front: str = "") -> None:
         self.root, self.package, self.game, self.has_control = root, package, game, has_control
+        self.front = front or f"{package}/dev.nxnative.android.MainActivity"
         self.status = root / control.app_dir(package).lstrip("/") / "ctl" / "status.json"
 
     def __call__(self, serial: str, command: str) -> tuple[str, str, int]:
         words = shlex.split(command)
         if words[:3] == ["pm", "list", "packages"]:
             return "package:dev.nxnative.android.test.peanuts\npackage:dev.nxnative.android.peanuts\npackage:com.other\n", "", 0
+        if words[0] == "dumpsys":
+            return f"    topResumedActivity=ActivityRecord{{428d399 u0 {self.front} t16343}}\n", "", 0
         if words[0] == "pidof":
             return ("1635\n", "", 0) if self.game else ("", "", 1)
         if words[0] == "cat":
@@ -70,6 +73,15 @@ class ControlTest(unittest.TestCase):
             self.assertTrue(control.game_running(SERIAL, TEST))
             with self.assertRaises(control.GameRunning):
                 control.send(SERIAL, TEST, "status")
+        self.assertFalse([r for r in fake.requests if r.startswith("shell:am")])
+
+    def test_nothing_is_sent_while_another_apps_game_is_in_front(self) -> None:
+        front = "dev.nxnative.android.peanuts/dev.nxnative.android.GameActivity"
+        with FakeAdb(self.tmp, shell=FakeApp(self.tmp, front=front)) as fake:
+            self.assertFalse(control.game_running(SERIAL, TEST))
+            self.assertTrue(control.game_in_front(SERIAL))
+            with self.assertRaises(control.GameRunning):
+                control.send(SERIAL, TEST, "scan")
         self.assertFalse([r for r in fake.requests if r.startswith("shell:am")])
 
     def test_an_app_without_the_interface(self) -> None:
