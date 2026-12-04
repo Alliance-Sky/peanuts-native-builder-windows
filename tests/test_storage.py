@@ -212,7 +212,7 @@ class StorageSectionTests(unittest.TestCase):
         (cls.root / "temp").mkdir()  # tempfile.gettempdir is patched below: the window's own cover folder lands here too
         patches = [
             mock.patch.object(core, "CONFIG_PATH", cls.root / "prefs.json"),
-            mock.patch.dict(os.environ, {"PEANUTS_BUILDER_DATA": str(cls.root / "data")}),
+            mock.patch.dict(os.environ, {"ANDROID_ADB_SERVER_PORT": "1", "PEANUTS_BUILDER_DATA": str(cls.root / "data")}),
             mock.patch.object(builder_app, "run_quiet", side_effect=AssertionError("no tool runs here")),
             mock.patch.object(storage.tempfile, "gettempdir", return_value=str(cls.root / "temp")),
         ]

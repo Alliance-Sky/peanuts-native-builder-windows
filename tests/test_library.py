@@ -44,7 +44,7 @@ class LibraryTests(unittest.TestCase):
         cls.data = cls.root / "data"
         patches = [
             mock.patch.object(core, "CONFIG_PATH", cls.root / "prefs.json"),
-            mock.patch.dict(os.environ, {"PEANUTS_BUILDER_DATA": str(cls.data)}),
+            mock.patch.dict(os.environ, {"ANDROID_ADB_SERVER_PORT": "1", "PEANUTS_BUILDER_DATA": str(cls.data)}),
             mock.patch.object(builder_app, "run_quiet", side_effect=AssertionError("no tool runs here")),
             mock.patch.object(library, "run_quiet", side_effect=AssertionError("no tool runs here")),
         ]

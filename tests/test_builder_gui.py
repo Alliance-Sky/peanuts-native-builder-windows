@@ -192,7 +192,7 @@ C:\\g\\Game (2 titles).nsp  (2 titles, 0.01s)
         text = "* daemon started successfully\nList of devices attached\nabc  device product:p model:AYN_Thor device:d\nxyz  unauthorized\n"
         self.assertEqual(
             gui.parse_adb_devices(text),
-            [{"serial": "abc", "name": "AYN Thor", "ready": True}, {"serial": "xyz", "name": "xyz", "ready": False}],
+            [{"serial": "abc", "name": "AYN Thor", "ready": True, "state": "device"}, {"serial": "xyz", "name": "xyz", "ready": False, "state": "unauthorized"}],
         )
 
 

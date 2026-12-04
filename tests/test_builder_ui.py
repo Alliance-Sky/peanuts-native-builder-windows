@@ -56,7 +56,7 @@ class WindowTests(unittest.TestCase):
         )
         patches = [
             mock.patch.object(core, "CONFIG_PATH", cls.repo / "prefs.json"),
-            mock.patch.dict(os.environ, {"PEANUTS_BUILDER_DATA": str(cls.repo / "data")}),
+            mock.patch.dict(os.environ, {"ANDROID_ADB_SERVER_PORT": "1", "PEANUTS_BUILDER_DATA": str(cls.repo / "data")}),
             mock.patch.object(builder_app, "run_quiet", side_effect=AssertionError("no tool runs here")),
         ]
         for p in patches:

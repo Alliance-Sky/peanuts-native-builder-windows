@@ -30,6 +30,24 @@ AppPage {
             }
         }
 
+        Section { text: "Devices" }
+        Card {
+            width: parent.width
+            pad: 6
+            Setting {
+                live: false
+                pic: "companion"
+                title: "When a device connects"
+                value: backend.prefs.onConnect === "Do nothing" ? "It shows up on the Devices tab, nothing more." : "A panel comes over the window and says what the device needs."
+                trailing: Choice {
+                    title: "When a device connects"
+                    choices: ["Show what it needs", "Do nothing"].map(w => ({ "key": w, "label": w }))
+                    picked: backend.prefs.onConnect
+                    onPick: key => backend.setPref("onConnect", key)
+                }
+            }
+        }
+
         Section { text: "Build" }
         Card {
             width: parent.width
