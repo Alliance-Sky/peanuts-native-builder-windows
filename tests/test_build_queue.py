@@ -248,6 +248,9 @@ class QueueTests(unittest.TestCase):
 
         got, calls = [], []
         self.backend.packBuilt.connect(got.append)
+        no_phones = mock.patch.object(self.backend, "_find_phones", return_value=[])  # turning Copy to the phone on looks for phones
+        no_phones.start()
+        self.addCleanup(no_phones.stop)
         self.backend.setOption("push", True)
         try:
             for outcome in ({"files": 3, "sent": 30, "took": 2.0}, transfers.NoRoom(2254857830, "the AYN Thor")):

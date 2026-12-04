@@ -785,8 +785,9 @@ class Backend(QObject):
             self._call.emit(lambda: self._state == "building" and self._show_step("copy", p["done"], p["total"], transfers.speed_words(p)))
 
         def work():
-            adb_exe = shutil.which("adb", path=core.tool_env(self.repo_dir).get("PATH"))
-            return transfers.to_phone(serial, Path(pack), Path(game) if game else None, Path(adb_exe) if adb_exe else None,
+            import devices  # as in __init__
+
+            return transfers.to_phone(serial, Path(pack), Path(game) if game else None, devices.bundled_adb(self.repo_dir),
                                       progress=shown, stop=lambda: self._stopping)
 
         def then(got) -> None:

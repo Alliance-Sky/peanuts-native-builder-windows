@@ -15,6 +15,7 @@ from PySide6.QtCore import Property, QObject, QSize, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QImage
 
 import peanuts_gui_win as core
+import devices
 import transfers
 from builder_app import Covers  # builder_app loads this module only once it is loaded itself
 
@@ -308,10 +309,9 @@ class Library(QObject):
             b._call.emit(lambda: self._set_copying({"done": p["done"], "total": p["total"], "words": words}))
 
         def work():
-            adb_exe = shutil.which("adb", path=core.tool_env(b.repo_dir).get("PATH"))
             game = record.get("game") or ""
             return transfers.to_phone(b.options.get("serial", ""), Path(record["pack"]), Path(game) if game and Path(game).exists() else None,
-                                      Path(adb_exe) if adb_exe else None, progress=shown)
+                                      devices.bundled_adb(b.repo_dir), progress=shown)
 
         def then(got) -> None:
             self._set_busy("")
