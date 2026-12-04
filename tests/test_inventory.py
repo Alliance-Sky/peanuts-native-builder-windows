@@ -42,6 +42,10 @@ class InventoryTest(unittest.TestCase):
         self.file(f"{APP}/packs/tmp-1.tmp", "t")
         self.file("/storage/emulated/0/Download/movie.mp4.tmp", "t")  # not a place the PC copies to
         self.pack(f"{ROMS}/0100000000990000-work/android-pack", "0100000000990000", 0, PACKER, "")  # its game is gone
+        # the app's own work beside its games is no leftover: a -work with no pack, and the build folder's untagged .nup
+        self.file(f"{ROMS}/0100000000980000-work/peanuts/job.json", "{}")
+        self.file(f"{ROMS}/builds/0100000000970000/Some Game.nup", "n")
+        self.pack(f"{ROMS}/builds/0100000000970000/0100000000970000-work/android-pack", "0100000000970000", 0, PACKER, "")
         self.file("/storage/emulated/0/Android/obb/hidden [0100000000770000].nsp", "x")  # Android/ is skipped
         self.file("/storage/emulated/0/.trash/old.nsp", "x")  # hidden folders too
         self.file(f"{SD}/Switch/Other [0100000000880000].nsp", "x")  # an SD card is searched
@@ -114,7 +118,7 @@ class InventoryTest(unittest.TestCase):
         inv, _ = self.read()
         self.assertEqual(self.leftovers(inv), {
             ("tmp", f"Peanut Roms/Copy [{A}].nup.tmp"), ("tmp", "packs/tmp-1.tmp"),
-            ("orphan", "Peanut Roms/0100000000990000-work"),
+            ("orphan", "0100000000990000-work/android-pack"),
             ("second", f"packs/{A}"),
             ("game", f"Peanut Roms/Game A0 [{A}].nsp"),
         })
@@ -128,6 +132,14 @@ class InventoryTest(unittest.TestCase):
         self.status["library"][0]["state"] = "build"
         inv, _ = self.read()
         self.assertFalse([x for x in inv["leftovers"] if x["kind"] == "game"])
+
+    def test_no_pack_is_judged_without_the_apps_list(self) -> None:
+        self.status = None
+        with FakeAdb(self.tmp, shell=FolderShell(self.tmp)):  # an app that never answers
+            inv = inventory.read(SERIAL, PKG, timeout=3.0)
+        self.assertEqual(inv["stale"], "")
+        self.assertIn("no answer", inv["note"])
+        self.assertEqual({x["kind"] for x in inv["leftovers"]}, {"tmp"})  # only the app folder's .tmp: the game folder is not known either
 
     def test_the_search_skips_android_and_hidden_folders(self) -> None:
         command = inventory.search_command(["/storage/emulated/0", SD], APP)

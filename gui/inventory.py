@@ -123,16 +123,18 @@ def _read(serial: str, package: str, clock: _Clock) -> dict:
     inv: dict = {"serial": serial, "package": package, "read": time.time(), "stale": "", "note": ""}
 
     # the app's own view; while a game runs nothing is sent and the file is read as it is
-    running = control.game_running(serial, package)
+    running, unanswered = control.game_running(serial, package), ""
     if not running:
         try:
-            control.send(serial, package, "status", timeout=min(30.0, clock.left()))
-        except control.GameRunning:
+            control.send(serial, package, "status", timeout=min(15.0, clock.left() / 2))  # the rest of the read keeps its time
+        except control.GameRunning:  # also a game of another Peanuts Native app in front
             running = True
+        except adb.AdbError as e:  # no control interface, or no answer: the file is read as it is
+            unanswered = str(e)
     status = control.read_status(serial, package)
     inv["running"] = running or bool((status or {}).get("game", {}).get("running"))
     if status is None:
-        inv["note"] = "A game is running and the app has not written its status yet" if running else "The app wrote no status"
+        inv["note"] = "A game is running and the app has not written its status yet" if running else unanswered or "The app wrote no status"
         status = {}
     app = status.get("app") or {}
     inv["app"] = {k: app.get(k) for k in ("version", "commit", "keys", "firmware", "folders")}
@@ -200,23 +202,33 @@ def leftovers(found: list[str], games: list[dict], tsv: dict[str, dict], app: di
         if p.endswith(".tmp") and any(p.startswith(d + "/") for d in managed):
             out.append({"path": p, "kind": "tmp", "title_id": "", "action": "clean"})
 
-    # a <TID>-work folder whose game is gone: no game of that title beside it, in the app's list or found
-    beside = {(str(PurePosixPath(g["game"]).parent), g["title_id"]) for g in games if g["game"]}
+    # a pack (<TID>-work/android-pack) whose game is gone. Only the pack goes: the -work folder also holds the app's own build work.
+    # Any game beside the -work folder keeps it: one tagged with the title, an untagged one (it may be that game), a folder named
+    # after the title (the app's build folder: <build>/<TID>/<name>.nup) or a game the app lists there. Without the app's list, no
+    # pack is judged at all.
+    if not games:
+        return out
+    beside = {(str(PurePosixPath(g["game"]).parent), g["title_id"]) for g in games if g["game"]} | {(g["game"], g["title_id"]) for g in games if g["game"]}
+    untagged: set[str] = set()
     for p in found:
         if p.lower().endswith((".nup", *GAME_FILES)):
-            for tid in RE_TID_TAG.findall(PurePosixPath(p).name):
-                beside.add((str(PurePosixPath(p).parent), tid.upper()))
-    for p in found:
-        name = PurePosixPath(p).name
-        if name.endswith("-work") and RE_TID.match(name[:-5]) and (str(PurePosixPath(p).parent), name[:-5].upper()) not in beside:
-            out.append({"path": p, "kind": "orphan", "title_id": name[:-5].upper(), "action": "clean"})
-    orphaned = [x["path"] + "/" for x in out if x["kind"] == "orphan"]
+            folder, tags = str(PurePosixPath(p).parent), RE_TID_TAG.findall(PurePosixPath(p).name)
+            beside |= {(folder, t.upper()) for t in tags}
+            if not tags:
+                untagged.add(folder)
+    for p in tsv:
+        work = PurePosixPath(p).parent
+        tid = work.name[:-5].upper() if work.name.endswith("-work") and RE_TID.match(work.name[:-5]) else ""
+        folder = str(work.parent)
+        if PurePosixPath(p).name == "android-pack" and tid and (folder, tid) not in beside and folder not in untagged and work.parent.name.upper() != tid:
+            out.append({"path": p, "kind": "orphan", "title_id": tid, "action": "clean"})
+    orphaned = {x["path"] for x in out if x["kind"] == "orphan"}
 
     # a second pack of a game whose pack the app names
     used = {g["title_id"]: g["pack"] for g in games if g["pack"]}
     for p in tsv:
         tid = (tsv[p].get("title_id") or _tid_of_pack(p)).upper()
-        if tid in used and p != used[tid] and not any((p + "/").startswith(o) for o in orphaned):
+        if tid in used and p != used[tid] and p not in orphaned:
             out.append({"path": p, "kind": "second", "title_id": tid, "action": "clean"})
 
     # game files next to a ready game: moved to the PC, not deleted
