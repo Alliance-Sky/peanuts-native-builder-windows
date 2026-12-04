@@ -255,7 +255,7 @@ AppPage {
                     required property var modelData
                     width: parent.width
                     style: "small"
-                    text: modelData.path + "  ·  " + modelData.sizeWords
+                    text: modelData.sizeWords + "  ·  " + modelData.path
                     wrapMode: Text.WrapAnywhere
                 }
             }

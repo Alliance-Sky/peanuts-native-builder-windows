@@ -105,7 +105,7 @@ Column {
                 pic: modelData.state === "ready" ? "check" : modelData.state === "update_app" || modelData.state === "build" ? "warning" : "game"
                 warn: modelData.state === "update_app" || modelData.state === "build"
                 title: modelData.name || ""
-                value: (modelData.line || "") + (modelData.action ? ". " + modelData.action : "")
+                value: (modelData.line || "") + (modelData.action && modelData.state !== "copying" ? (/\.$/.test(modelData.line) ? " " : ". ") + modelData.action : "")
             }
         }
     }

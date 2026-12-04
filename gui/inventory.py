@@ -344,7 +344,9 @@ def describe(inv: dict, peanuts: str, packer: str, shader_chain: str, pc: dict[s
     leftovers = []
     for x in inv.get("leftovers", []):
         clean = x["action"] == "clean" and any(x["path"].startswith(d + "/") for d in managed)
-        leftovers.append({"path": x["path"], "name": PurePosixPath(x["path"]).name, "kind": x["kind"], "words": KIND_WORDS[x["kind"]],
+        parts = PurePosixPath(x["path"]).parts
+        name = "/".join(parts[-2:]) if x["kind"] in ("orphan", "second") else parts[-1]  # a pack folder says little without its parent
+        leftovers.append({"path": x["path"], "name": name, "kind": x["kind"], "words": KIND_WORDS[x["kind"]],
                           "size": x.get("size") or 0, "sizeWords": size_words(x.get("size") or 0), "clean": clean,
                           "action": "clean" if clean else x["action"] if x["action"] == "move" else ""})
     count = lambda key: sum(1 for g in games if g["state"] == key)
