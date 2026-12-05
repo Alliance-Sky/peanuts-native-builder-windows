@@ -17,7 +17,7 @@ def artifact(folder: Path, notes: str = "**Peanuts Native Builder 1.1.0**\n\n```
         (folder / name).write_bytes(name.encode() * 100)
         files[name] = hashlib.sha256((folder / name).read_bytes()).hexdigest()
     (folder / "release.json").write_text(json.dumps({"builder": "1.1.0", "peanuts": "0.1.11", "upstream": "abd711af", "files": files}), encoding="utf-8")
-    (folder / "release-meta.json").write_text(json.dumps({"tag": tag, "title": "Peanuts Native Builder 1.1.0 – based on Peanuts Native 0.1.11",
+    (folder / "release-meta.json").write_text(json.dumps({"tag": tag, "title": "Peanuts Native Builder 1.1.0",
                                                           "commit": "c" * 40, "release": True}), encoding="utf-8-sig")
     (folder / "release-notes.md").write_text(notes, encoding="utf-8")
     return folder

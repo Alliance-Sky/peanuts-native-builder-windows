@@ -33,7 +33,7 @@ The nightly run reads the base of the latest builder release from its `release.j
 
 ## What a release carries
 
-- Title: `Peanuts Native Builder <builder> – based on Peanuts Native <peanuts>`.
+- Title: `Peanuts Native Builder <builder>`. The Peanuts Native version it is based on is the text's first line.
 - Files, with unchanged names: `PeanutsBuilder-Setup.exe`, `PeanutsBuilder-Windows-Portable.zip`, and a new small `release.json`:
 
 ```json

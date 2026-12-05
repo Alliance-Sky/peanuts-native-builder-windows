@@ -23,6 +23,11 @@ import peanuts_gui_win as core
 LATEST = "https://github.com/davdxpx/peanuts-native-builder/releases/latest/download/release.json"
 DOWNLOAD = "https://github.com/davdxpx/peanuts-native-builder/releases/download/v{version}/{name}"
 SETUP, PORTABLE = "PeanutsBuilder-Setup.exe", "PeanutsBuilder-Windows-Portable.zip"
+
+
+def file_names(version: str) -> tuple[str, str]:
+    """The setup's and the portable zip's names from 1.3.0 on; releases up to 1.2.x carry SETUP and PORTABLE."""
+    return f"PeanutsBuilder-Setup-{version}.exe", f"PeanutsBuilder-Windows-Portable-{version}.zip"
 SWAP = Path(__file__).resolve().parent / "update_swap.ps1"
 TIMEOUT = 10
 DAY = 24 * 3600
@@ -64,13 +69,13 @@ def parse_release(raw: bytes) -> dict | None:
         return None
     if not isinstance(data, dict):
         return None
-    files = data.get("files")
-    if not (isinstance(files, dict) and set(files) == {SETUP, PORTABLE}):
-        return None
-    if not all(isinstance(v, str) and RE_SHA.match(v) for v in files.values()):
-        return None
     builder, peanuts, upstream = data.get("builder"), data.get("peanuts"), data.get("upstream")
     if not (isinstance(builder, str) and version_key(builder) and isinstance(peanuts, str) and version_key(peanuts)):
+        return None
+    files = data.get("files")
+    if not (isinstance(files, dict) and set(files) in ({*file_names(builder)}, {SETUP, PORTABLE})):
+        return None
+    if not all(isinstance(v, str) and RE_SHA.match(v) for v in files.values()):
         return None
     if not (isinstance(upstream, str) and RE_COMMIT.match(upstream)):
         return None
@@ -327,7 +332,9 @@ class Updates(QObject):
 
     def _go(self) -> None:
         version, kind = self._release["builder"], copy_kind(self.root)
-        name = SETUP if kind == "installed" else PORTABLE
+        name = file_names(version)[kind == "portable"]
+        if name not in self._release["files"]:  # a release up to 1.2.x
+            name = SETUP if kind == "installed" else PORTABLE
         dest = self.folder / f"{version}-{name}"
         self._cancel = False
         self._done = self._total = 0

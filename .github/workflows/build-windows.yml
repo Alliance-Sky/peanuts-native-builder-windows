@@ -283,7 +283,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           [ordered]@{
             tag = "v${{ needs.check-upstream.outputs.builder_version }}"
-            title = "Peanuts Native Builder ${{ needs.check-upstream.outputs.builder_version }} – based on Peanuts Native ${{ needs.check-upstream.outputs.app_version }}"
+            title = "Peanuts Native Builder ${{ needs.check-upstream.outputs.builder_version }}"  # the Peanuts Native version is in the text
             commit = "${{ github.sha }}"
             release = "${{ needs.check-upstream.outputs.release }}" -eq "true"
           } | ConvertTo-Json | Set-Content -Encoding utf8NoBOM dist/release-meta.json
