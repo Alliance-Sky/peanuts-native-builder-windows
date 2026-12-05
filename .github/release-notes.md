@@ -13,6 +13,10 @@ Windows 10 or 11, 64-bit. The space a game needs is shown before a build starts.
 
 The files are not signed. If Windows says "Windows protected your PC", choose **More info**, then **Run anyway**.
 
+## New in 1.2.1
+
+- Updates by itself to the next version, whose files carry the version in their names. Install this one so the step after it comes by itself.
+
 ## New in 1.2
 
 | Every save backed up | When a game stops | An update you downloaded |
