@@ -33,7 +33,7 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 PROJECT_URL = f"https://github.com/{core.UPSTREAM_REPO}"
 LINKS = {"releases": core.RELEASES_URL, "project": PROJECT_URL}
 OPTIONS = {"update": "", "anyVersion": False, "forceNup": False, "noShaders": False, "dryRun": False, "push": False, "serial": ""}
-PREFS = {"theme": "System", "motion": "System", "keys": "", "output": "", "jobs": "", "window": "", "onConnect": "Show what it needs", "backupSaves": "on", "liveLog": "off"}
+PREFS = {"theme": "System", "motion": "System", "keys": "", "output": "", "jobs": "", "window": "", "onConnect": "Show what it needs", "backupSaves": "on", "continueSaves": "on", "liveLog": "off"}
 
 
 def local_paths(urls) -> list[str]:
@@ -521,6 +521,9 @@ class Backend(QObject):
         import setup
 
         self._setup = setup.Setup(self)  # the setup sheet and the cards' Update Peanuts Native
+        import pclink
+
+        self._pclink = pclink.PcLink(self)  # pc.json for each connected device, and the requests its app makes
 
     # -- what QML reads --
 

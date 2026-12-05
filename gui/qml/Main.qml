@@ -150,6 +150,9 @@ Window {
     // ---- Set up a device in one go ----
     SetupSheet {}
 
+    // ---- Continue a game on another device: asked once a device settled, nothing is put without a yes ----
+    ContinueSheet {}
+
     // ---- Closing over a build ----
     Popup {
         id: leave

@@ -4,6 +4,8 @@
 The store, in core.data_dir()/saves/:
     objects/<sha256>                        each file once, by its content
     <TITLE ID>/<serial>/<time>.json         one backup of a game on a device: {"files": {path: {sha256, size, time}}, ...}
+    seen.json                               {serial: {title_id: {"id": the backup the PC last saw on the device or gave it,
+                                                                 "no": a save from another device the user did not want there}}}
 A path is relative to the app's saves/ folder: <TITLE ID>/..., <TITLE ID>_device/... (the device save), <TITLE ID>_user_<uid>/...
 (the app's other users). These are the save's parts; each is backed up and put back whole.
 
@@ -14,6 +16,7 @@ Without Qt, on a thread (setup.md uses these names):
                                                           checked and swapped in
     last_played(serial) -> {title_id: time}               when each game's save last changed on the device, from its backups
     backup(transport, package, title_ids=None) -> [dict]  the saves that changed since the last backup
+    offer(serial, title_id, was, now) -> dict | None      the "Continue on another device" question for a game, if one is due
 Nothing here deletes anything on a device but a save part it replaces, after backing it up, and its own <part>.tmp.
 """
 from __future__ import annotations
@@ -104,6 +107,31 @@ def _load(title_id: str, ident: str) -> dict:
     return {**rec, "id": ident}
 
 
+def _seen_all() -> dict:
+    try:
+        data = json.loads((store() / "seen.json").read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def seen(serial: str) -> dict[str, dict]:
+    """{title_id: {"id", "no"}}: the backup the PC last saw on the device or gave it, and the other device's save the user turned down."""
+    return {t: e for t, e in (_seen_all().get(serial) or {}).items() if isinstance(e, dict)}
+
+
+def see(serial: str, title_id: str, ident: str | None = None, no: str | None = None) -> None:
+    """Notes the backup the device holds now (ident) or the save the user did not want on it (no)."""
+    with _lock:
+        data = _seen_all()
+        entry = data.setdefault(serial, {}).setdefault(title_id.upper(), {})
+        if ident is not None:
+            entry["id"] = ident
+        if no is not None:
+            entry["no"] = no
+        _write(store() / "seen.json", data)
+
+
 def keep(times: list[float], now: float) -> set[float]:
     """The backup times the rule keeps: all of the last 7 days, then the newest of each day up to 30 days, then the newest of each month."""
     kept, days, months = set(), set(), set()
@@ -126,8 +154,10 @@ def prune(title_id: str, serial: str, now: float | None = None) -> None:
     with _lock:
         recs = records(title_id, serial)
         kept = keep([r["made"] for r in recs], now or time.time())
+        # the save a device holds now stays, whatever its age: "Continue on another device" compares with it
+        held = {e.get("id") for d in _seen_all().values() if isinstance(d, dict) for t, e in d.items() if t == title_id.upper() and isinstance(e, dict)}
         for r in recs:
-            if r["made"] not in kept:
+            if r["made"] not in kept and r["id"] not in held:
                 (store() / title_id.upper() / f"{r['id']}.json").unlink(missing_ok=True)
         used = {f["sha256"] for path in store().glob("*/*/*.json") for f in (_read(path) or {}).get("files", {}).values()}
         for obj in objects().glob("*"):
@@ -228,9 +258,11 @@ def has_save(transport: str, package: str, title_id: str) -> bool:
         return bool(_files(sync, package, _parts(sync, package).get(title_id.upper(), [])))
 
 
-def backup(transport: str, package: str, title_ids: list[str] | None = None, why: str = "", left: dict | None = None) -> list[dict]:
+def backup(transport: str, package: str, title_ids: list[str] | None = None, why: str = "", left: dict | None = None,
+           looked: dict | None = None) -> list[dict]:
     """See the module's text. Raises control.GameRunning while a game runs and AppBuilding while the app builds, before anything is read.
     A game whose save is in a folder picked in the app is left out, and so is one adb may not read: left (when given) gets {title_id: why}.
+    looked (when given) gets {title_id: the id of the backup that holds the device's save now}; seen.json notes it too.
     Returns the new backups (a save as it was at the last backup makes none)."""
     left = {} if left is None else left
     with _lock:
@@ -245,21 +277,26 @@ def backup(transport: str, package: str, title_ids: list[str] | None = None, why
                 files = _files(sync, package, names)
                 if files:
                     try:
-                        rec = _backup_one(transport, sync, root, serial, package, tid, files, why)
+                        rec, ident = _backup_one(transport, sync, root, serial, package, tid, files, why)
                     except Unreadable as e:  # the other games are still backed up
                         left[tid] = str(e)
                         continue
+                    see(serial, tid, ident)
+                    if looked is not None:
+                        looked[tid] = ident
                     if rec:
                         made.append(rec)
         return made
 
 
-def _backup_one(transport: str, sync: adb.Sync, root: str, serial: str, package: str, tid: str, files: dict, why: str) -> dict | None:
+def _backup_one(transport: str, sync: adb.Sync, root: str, serial: str, package: str, tid: str, files: dict, why: str) -> tuple[dict | None, str]:
+    """(the new backup or None, the id of the backup that holds the save now)."""
     recs = records(tid, serial)
     # size and time first: a save as one of the device's backups holds it (also one put back on it) makes no new backup, and a file
     # as a backup knew it keeps its hash; only the others are hashed on the device
-    if any({p: (f["size"], f["time"]) for p, f in r["files"].items()} == files for r in recs):
-        return None
+    held = next((r for r in recs if {p: (f["size"], f["time"]) for p, f in r["files"].items()} == files), None)
+    if held:
+        return None, held["id"]
     known: dict = {}
     for r in reversed(recs):  # the newest backup's word wins
         known.update(r["files"])
@@ -291,7 +328,7 @@ def _backup_one(transport: str, sync: adb.Sync, root: str, serial: str, package:
     same = next((r for r in recs if {p: f["sha256"] for p, f in r["files"].items()} == shas), None)
     if same:  # touched, not changed: no new backup, the files' new times are noted in the backup that holds it
         _write(store() / tid / f"{same['id']}.json", {**{k: v for k, v in same.items() if k != "id"}, "files": entry})
-        return None
+        return None, same["id"]
     now = time.time()
     stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
     folder = store() / tid / _serial_dir(serial)
@@ -301,8 +338,9 @@ def _backup_one(transport: str, sync: adb.Sync, root: str, serial: str, package:
         name = f"{stamp}-{n}"
     rec = {"title_id": tid, "serial": serial, "package": package, "made": now, "changed": max(f["time"] for f in entry.values()), "why": why, "files": entry}
     _write(folder / f"{name}.json", rec)
+    see(serial, tid, f"{folder.name}/{name}")  # before the keep rule, which spares the save a device holds
     prune(tid, serial, now)
-    return {**rec, "id": f"{folder.name}/{name}"}
+    return {**rec, "id": f"{folder.name}/{name}"}, f"{folder.name}/{name}"
 
 
 def put(transport: str, package: str, title_id: str, backup_: dict | str) -> dict:
@@ -364,7 +402,38 @@ def put(transport: str, package: str, title_id: str, backup_: dict | str) -> dic
                  else (["mv", f"{root}/{part}.tmp", f"{root}/{part}"],) for part in parts]
         for commands in swaps:
             transfers._sh(transport, *commands)
+        see(serial_of(transport), tid, rec["id"])  # the device holds the given save now
         return {"title_id": tid, "from": rec["id"], "before": before[0]["id"] if before else "", "parts": parts}
+
+
+def _content(rec: dict) -> dict:
+    return {p: f["sha256"] for p, f in rec["files"].items()}
+
+
+def offer(serial: str, title_id: str, was: dict | None, now: str) -> dict | None:
+    """"Continue on another device" for a game whose save on the device is held by backup now, the PC having known was (its seen()
+    entry from before this look). Another device moved on: its save (the backup the PC last saw there or gave it) differs from the one
+    the PC knew here and changed after it. Returns None, or {"title_id", "serial", "kind", "theirs" (a backups() row), "mine" (a
+    backups() row, for "both")}: kind "one" when the device's save is still the one the PC knew, "both" when it changed too.
+    Nothing is offered without a save the PC knew here, nor for a save the user turned down there."""
+    tid = title_id.upper()
+    if not was or not was.get("id"):
+        return None
+    rows = {b["id"]: b for b in backups(tid)}
+    recs = {r["id"]: r for r in records(tid)}
+    known, mine = recs.get(was["id"]), recs.get(now)
+    if not known or not mine:
+        return None
+    theirs = [recs[e["id"]] for s, d in _seen_all().items() if s != serial and isinstance(d, dict)
+              for t, e in d.items() if t == tid and isinstance(e, dict) and e.get("id") in recs]
+    theirs = [r for r in theirs if _content(r) != _content(known) and _content(r) != _content(mine) and r.get("changed", 0) > known.get("changed", 0)]
+    if not theirs:
+        return None
+    newest = max(theirs, key=lambda r: (r.get("changed", 0), r.get("made", 0)))
+    if newest["id"] == was.get("no"):
+        return None
+    moved = _content(mine) != _content(known)
+    return {"title_id": tid, "serial": serial, "kind": "both" if moved else "one", "theirs": rows[newest["id"]], "mine": rows[now] if moved else None}
 
 
 # ---- Words ----
@@ -395,6 +464,19 @@ def question(device: str, game: str, current: float | None, chosen: dict, now: f
             f"The {device}'s save stays in the backups.")
 
 
+def continue_words(device: str, game: str, o: dict, now: float | None = None) -> dict:
+    """The words of an offer(): {"title", "detail", "rows" ([{id, title, value}], for "both")}."""
+    low = lambda t: (lambda w: w[0].lower() + w[1:])(when(t, now))  # noqa: E731
+    theirs, mine = o["theirs"], o.get("mine")
+    if o["kind"] == "one":
+        return {"title": f"Continue {game} where you left it on the {theirs['device']} ({low(theirs['changed'])})?",
+                "detail": f"The {device}'s save is backed up first and stays in the backups.", "rows": []}
+    return {"title": f"Which save of {game} goes on the {device}?",
+            "detail": "It was played on both since the PC last saw it. The other one stays a backup.",
+            "rows": [{"id": theirs["id"], "title": f"The {theirs['device']}'s", "value": f"Changed {low(theirs['changed'])}"},
+                     {"id": mine["id"], "title": f"The {device}'s own", "value": f"Changed {low(mine['changed'])} · Stays as it is"}]}
+
+
 try:
     from PySide6.QtCore import Property, QObject, Signal, Slot
 except ImportError:  # the functions above need no Qt
@@ -416,12 +498,14 @@ class Saves(QObject):
         self.unreadable: dict[str, dict[str, str]] = {}  # serial -> {title_id: why}: saves adb may not read
         self._summary: dict = {}
         self._busy = ""
+        self.offers: list[dict] = []  # "Continue on another device" questions waiting, the first one shown
         self.hub.settled.connect(self.settled)
         self.hub.found.connect(self._found)
         self.count()
 
     summary = Property("QVariantMap", lambda self: self._summary, notify=changed)
     busy = Property(str, lambda self: self._busy, notify=changed)  # "put" while a save is put on a device
+    offer = Property("QVariantMap", lambda self: self.offers[0] if self.offers else {}, notify=changed)  # the question shown now
 
     @Slot(str, str, str)
     def settled(self, serial: str, transport: str, package: str) -> None:
@@ -437,11 +521,15 @@ class Saves(QObject):
         if serial in self.working:
             return
         self.working.add(serial)
+        carry_on = self.b.prefs.get("continueSaves", "on") == "on"
 
         def work():
-            left: dict = {}
-            made = backup(transport, package, left=left)
-            return made, picked(control.read_status(transport, package) or {}), left
+            left, looked = {}, {}
+            dev = serial_of(transport) if carry_on else ""
+            was = seen(dev) if dev else {}
+            made = backup(transport, package, left=left, looked=looked)
+            offers = [o for tid, ident in sorted(looked.items()) if (o := offer(dev, tid, was.get(tid), ident))] if dev else []
+            return made, picked(control.read_status(transport, package) or {}), left, offers
 
         def then(got) -> None:
             self.working.discard(serial)
@@ -453,9 +541,34 @@ class Saves(QObject):
             else:
                 self.waiting.discard(serial)
                 self.picked[serial], self.unreadable[serial] = got[1], got[2]
+                self._ask(serial, got[3])
             self.count()
 
         self.b._work(work, then)
+
+    def _ask(self, serial: str, offers: list[dict]) -> None:
+        """Queues the "Continue on another device" questions of a device that settled. Nothing is put until the user says yes."""
+        record = self.hub.records.get(serial, {})
+        names = {g.get("title_id"): g.get("name") for g in (record.get("inventory") or {}).get("games", []) if isinstance(g, dict)}
+        for o in offers:
+            if any(q["serial"] == serial and q["title_id"] == o["title_id"] for q in self.offers):
+                continue
+            words = continue_words(record.get("name", "device"), names.get(o["title_id"]) or o["title_id"], o)
+            self.offers.append({**words, "serial": serial, "device": o["serial"], "title_id": o["title_id"], "kind": o["kind"],
+                                "theirs": o["theirs"]["id"], "name": record.get("name", "device")})
+
+    @Slot(str)
+    def carryOn(self, ident: str) -> None:
+        """The answer to the question shown: ident is the save to put on the device; "" (Not now) or the device's own save puts nothing,
+        and the other device's save is not offered there again until it changes."""
+        if not self.offers:
+            return
+        q = self.offers.pop(0)
+        if ident == q["theirs"]:
+            self.put(q["serial"], q["title_id"], ident)
+        else:
+            self.b._work(lambda: see(q["device"], q["title_id"], no=q["theirs"]), lambda _got: None)
+        self.changed.emit()
 
     @Slot()
     def count(self) -> None:
