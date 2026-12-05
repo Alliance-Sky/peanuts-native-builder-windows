@@ -231,6 +231,21 @@ class SavesTest(Device):
             saves.put(SERIAL, TEST, TID, saves.backups(TID)[0])
         self.assertEqual(self.sent(), [])
 
+    def test_a_save_adb_may_not_read_is_reported_and_the_others_backed_up(self) -> None:
+        saves.backup(SERIAL, TEST)
+        later(self.save / TID / "save.bin", b"written by the app with its own group")
+        self.fake.denied.add(f"{SAVES}/{TID}/save.bin")  # as on the AYN Thor: a folder without the setgid bit, files 640 of the app's group
+        self.write(f"{OTHER}/save.bin", b"other game")
+        left = {}
+        made = saves.backup(SERIAL, TEST, left=left)
+        self.assertEqual([r["title_id"] for r in made], [OTHER])
+        self.assertEqual(left, {TID: f"adb may not read {TID}/save.bin on the device (Permission denied)"})
+        self.assertEqual(len(saves.records(TID)), 1)
+        self.fake.requests.clear()
+        with self.assertRaisesRegex(saves.SaveError, "could not be backed up first"):  # its save cannot be kept: nothing replaces it
+            saves.put(SERIAL, TEST, TID, saves.backups(TID)[0])
+        self.assertEqual(self.sent() + self.asked("shell:rm", "shell:mv"), [])
+
     def test_an_unfinished_change_of_the_app_or_a_damaged_backup_is_refused(self) -> None:
         rec = saves.backup(SERIAL, TEST)[0]
         (self.save / f"{TID}_device.pend1").write_text("the app's journal", encoding="utf-8")

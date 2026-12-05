@@ -294,7 +294,7 @@ AppPage {
         property string chosen: ""
         function ask(g) { card = page.chosen; game = g; chosen = ""; refresh(); open() }
         function refresh() { found = card ? backend.saves.forGame(card.serial, game.title_id || "") : ({}) }
-        readonly property bool can: card !== null && card.connected === true && card.state === "ready" && backend.saves.busy === "" && !found.picked
+        readonly property bool can: card !== null && card.connected === true && card.state === "ready" && backend.saves.busy === "" && !found.picked && !found.unreadable
         anchors.centerIn: Overlay.overlay
         width: Math.min(560, page.width - 40)
         padding: 24
@@ -309,6 +309,7 @@ AppPage {
                 width: parent.width
                 color: Look.text2
                 text: saves.found.picked ? "Save in a folder you picked: not backed up. The PC backs up and puts back only the saves in the app's own folder."
+                    : saves.found.unreadable ? "The app keeps this save so that USB debugging may not read it, so the PC cannot back it up, and puts no other save in its place."
                     : (saves.found.rows || []).length ? "Backups of this game from every device. Pick one to put it on the " + (saves.card ? saves.card.name : "") + "."
                     : "No backups yet. The PC backs up the saves each time the device connects."
             }

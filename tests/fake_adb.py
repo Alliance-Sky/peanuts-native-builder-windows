@@ -12,7 +12,8 @@
 - sync: STAT, LIST, SEND and SND2 (with the file's time; zstd when asked; fake.modes keeps the mode each path was sent with), RECV
   and RCV2, QUIT on the folder;
 - files(fake) is a shell handler for the commands gui/transfers.py and gui/saves.py run on the folder (cp -a, sha256sum, rm, mv, df,
-  mkdir -p, chmod (fake.modes keeps it), dumpsys battery); fake.free and fake.battery set what df and dumpsys answer.
+  mkdir -p, chmod (fake.modes keeps it), dumpsys battery); fake.free and fake.battery set what df and dumpsys answer, and
+  sha256sum says Permission denied for the paths in fake.denied.
 fake.requests lists every request in order (host requests, shell commands as "shell:<command>", sync as "sync:<WORD> <path>").
 
 FolderShell(tmp, status=...) is a shell handler that answers from the folder as a device's toybox would: cat, find (names, -path and
@@ -50,6 +51,7 @@ class FakeAdb:
         self.features = FEATURES
         self.compressed = 0  # files sent or fetched with zstd
         self.modes: dict[str, int] = {}  # device path -> the mode SEND or chmod gave it
+        self.denied: set[str] = set()  # device paths adb's shell may not read (sha256sum says Permission denied)
         self.free = 64 * 1024 ** 3  # bytes df gives as available
         self.battery = (100, 2)  # level, status (2 charging, 3 discharging)
         self._trackers: list[socket.socket] = []
@@ -281,14 +283,16 @@ def files(fake: FakeAdb, other: Callable[[str, str], tuple[str, str, int]] | Non
             os.replace(fake.path(a[0]), fake.path(a[1]))
             return "", "", 0
         if cmd == "sha256sum":
-            out, code = "", 0
+            out, err = "", ""
             for a in args:
                 t = fake.path(a)
-                if t.is_file():
+                if a in fake.denied:
+                    err += f"sha256sum: {a}: Permission denied\n"
+                elif t.is_file():
                     out += f"{hashlib.sha256(t.read_bytes()).hexdigest()}  {a}\n"
                 else:
-                    code = 1
-            return out, "" if code == 0 else "sha256sum: No such file or directory\n", code
+                    err += f"sha256sum: {a}: No such file or directory\n"
+            return out, err, 1 if err else 0
         if cmd == "df":
             k = fake.free // 1024
             return f"Filesystem 1K-blocks Used Available Use% Mounted on\n/dev/fuse {k * 2} {k} {k} 50% /storage/emulated\n", "", 0
