@@ -6,6 +6,7 @@ AppPage {
 
     signal keysWanted()
     signal outputWanted()
+    signal watchWanted()
 
     Split {
         share: 0.6
@@ -123,6 +124,9 @@ AppPage {
                 trailing: Push { visible: backend.prefs.output !== ""; text: "Reset"; kind: "quiet"; implicitHeight: 38; onClicked: backend.setPref("output", "") }
             }
         }
+
+        Section { text: "Library" }
+        WatchedFolders { width: parent.width; onAddWanted: page.watchWanted() }
 
         side: [
             Section { text: "Updates"; first: true },

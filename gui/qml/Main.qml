@@ -85,6 +85,7 @@ Window {
             shown: window.page === "settings"
             onKeysWanted: keys.open()
             onOutputWanted: output.open()
+            onWatchWanted: watchFolder.open()
         }
     }
 
@@ -219,6 +220,7 @@ Window {
     FileDialog { id: keys; title: "Choose prod.keys"; nameFilters: ["Keys (*.keys)", "All files (*)"]; onAccepted: backend.chooseKeys(selectedFile) }
     FolderDialog { id: output; title: "Choose where the game file and its pack are saved"; onAccepted: backend.chooseOutput(selectedFolder) }
     FolderDialog { id: exportTo; title: "Choose a folder on the phone, an SD card or this PC"; onAccepted: backend.exportTo(selectedFolder) }
+    FolderDialog { id: watchFolder; title: "Choose a folder to watch for game files"; onAccepted: backend.watched.addFolder(selectedFolder) }
 
     Shortcut { sequences: [StandardKey.Open]; onActivated: { window.page = "build"; files.open() } }
 }
