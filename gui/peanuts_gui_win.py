@@ -20,7 +20,7 @@ UPSTREAM_REPO = "igawa6/peanuts-native"
 UPSTREAM_BRANCH = "dev"
 UPSTREAM_TARBALL = f"https://codeload.github.com/{UPSTREAM_REPO}/tar.gz/refs/heads/{UPSTREAM_BRANCH}"
 UPSTREAM_COMMIT_API = f"https://api.github.com/repos/{UPSTREAM_REPO}/commits/{UPSTREAM_BRANCH}"
-RELEASES_URL = "https://github.com/davdxpx/peanuts-native-builder-windows/releases"
+RELEASES_URL = "https://github.com/davdxpx/peanuts-native-builder/releases"
 CONFIG_PATH = Path.home() / ".peanuts_builder_win.json"
 
 IMPORT_EXTS = {".nsp", ".xci", ".nsz", ".xcz"}

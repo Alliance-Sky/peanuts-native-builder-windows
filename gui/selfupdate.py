@@ -20,8 +20,8 @@ from PySide6.QtGui import QDesktopServices
 
 import peanuts_gui_win as core
 
-LATEST = "https://github.com/davdxpx/peanuts-native-builder-windows/releases/latest/download/release.json"
-DOWNLOAD = "https://github.com/davdxpx/peanuts-native-builder-windows/releases/download/v{version}/{name}"
+LATEST = "https://github.com/davdxpx/peanuts-native-builder/releases/latest/download/release.json"
+DOWNLOAD = "https://github.com/davdxpx/peanuts-native-builder/releases/download/v{version}/{name}"
 SETUP, PORTABLE = "PeanutsBuilder-Setup.exe", "PeanutsBuilder-Windows-Portable.zip"
 SWAP = Path(__file__).resolve().parent / "update_swap.ps1"
 TIMEOUT = 10
