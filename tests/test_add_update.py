@@ -213,6 +213,23 @@ class AddUpdateTests(unittest.TestCase):
         self.wait(lambda: self.backend.state == "ready" and self.backend.game.get("support") == "ready")
         self.assertEqual(self.backend.game["contents"], "Base v0 · Update 1.2.0")
 
+    def test_the_card_grows_with_the_found_line(self):
+        from PySide6.QtCore import QObject
+
+        window = self.engine.rootObjects()[0]
+        for width in (900, 1400):
+            window.setProperty("width", width)
+            self.drop(self.file(f"grow{width}", "First Game.nsp"))
+            hero, words = window.findChild(QObject, "hero"), window.findChild(QObject, "heroWords")
+            before = hero.property("height")
+            self.backend._set("more", {"found": {"file": "x", "name": "First Game [0100000000010800][v131072] with a long name.nsp",
+                                                 "label": "1.2.0", "where": "next to it"}})
+            window.grabWindow()
+            self.assertGreaterEqual(words.property("y"), 0)  # the title stays inside the card
+            pad = hero.property("pad")
+            self.assertGreaterEqual(hero.property("height"), words.property("implicitHeight") + 2 * pad)
+            self.assertGreater(hero.property("height"), before)
+
     def test_the_update_in_a_watched_folder_is_found(self):
         base = self.file("watched-base", "First Game.nsp")
         far = self.file("downloads", "patch 1.2.0 update.nsp")

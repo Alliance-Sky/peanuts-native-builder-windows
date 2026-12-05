@@ -115,6 +115,7 @@ AppPage {
         // ---- The game ----
         Card {
             id: hero
+            objectName: "hero"
             width: parent.width
             visible: !page.empty
             radius: 24
@@ -142,10 +143,12 @@ AppPage {
                 }
                 Column {
                     id: words
+                    objectName: "heroWords"
                     anchors.left: art.right
                     anchors.leftMargin: 22
                     anchors.right: parent.right
-                    anchors.verticalCenter: implicitHeight < art.height ? art.verticalCenter : undefined
+                    // beside the cover while it is shorter, from the top once it is taller: the card grows with it
+                    y: Math.max(0, (art.height - implicitHeight) / 2)
                     spacing: 12
 
                     Column {
@@ -194,7 +197,7 @@ AppPage {
                                     text: "Update " + (page.found.label || "") + " found " + (page.found.where || "") + ": " + (page.found.name || "")
                                     wrapMode: Text.WrapAnywhere
                                 }
-                                Push { text: "Add it"; kind: "tonal"; pic: "add"; implicitHeight: 38; enabled: backend.busy === ""; onClicked: backend.addFound() }
+                                Push { text: "Add it"; kind: "primary"; pic: "add"; implicitHeight: 38; enabled: backend.busy === ""; onClicked: backend.addFound() }
                             }
                         }
                     }
@@ -224,7 +227,7 @@ AppPage {
                         Push {
                             visible: page.game.kind === "files"
                             text: "Add update or DLC"
-                            kind: page.unsupported ? "primary" : "quiet"
+                            kind: page.found.file !== undefined ? "tonal" : page.unsupported ? "primary" : "quiet"
                             pic: "add"
                             big: true
                             enabled: backend.busy === "" && backend.more.checking !== true
