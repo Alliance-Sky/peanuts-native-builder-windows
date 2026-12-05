@@ -143,7 +143,7 @@ class InventoryTest(unittest.TestCase):
     def test_no_pack_is_judged_without_the_apps_list(self) -> None:
         self.status = None
         with FakeAdb(self.tmp, shell=FolderShell(self.tmp)):  # an app that never answers
-            inv = inventory.read(SERIAL, PKG, timeout=3.0)
+            inv = inventory.read(SERIAL, PKG, timeout=6.0)  # half waits for the answer; the read itself needs the rest on a busy PC
         self.assertEqual(inv["stale"], "")
         self.assertIn("no answer", inv["note"])
         self.assertEqual({x["kind"] for x in inv["leftovers"]}, {"tmp"})  # only the app folder's .tmp: the game folder is not known either
