@@ -445,6 +445,9 @@ class Backend(QObject):
         import setup
 
         self._setup = setup.Setup(self)  # the setup sheet and the cards' Update Peanuts Native
+        import pclink
+
+        self._pclink = pclink.PcLink(self)  # pc.json for each connected device, and the requests its app makes
 
     # -- what QML reads --
 

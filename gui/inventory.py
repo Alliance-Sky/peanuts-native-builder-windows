@@ -213,7 +213,8 @@ def leftovers(found: list[str], games: list[dict], tsv: dict[str, dict], app: di
     game_dir = _norm(((app.get("folders") or {}).get("game") or {}).get("path") or "")
     managed = [d for d in (game_dir, app_dir) if d]
     for p in found:
-        if p.endswith(".tmp") and any(p.startswith(d + "/") for d in managed):
+        # ctl/ is the control interface's (the PC link writes pc.json.tmp there and renames it): not a copy that stopped
+        if p.endswith(".tmp") and any(p.startswith(d + "/") for d in managed) and not p.startswith(app_dir + "/ctl/"):
             out.append({"path": p, "kind": "tmp", "title_id": "", "action": "clean"})
 
     # a pack (<TID>-work/android-pack) whose game is gone. Only the pack goes: the -work folder also holds the app's own build work.
