@@ -40,6 +40,7 @@ class InventoryTest(unittest.TestCase):
         self.file(f"{ROMS}/Game B0 [{B}].xci", "x")  # the same folder, but B's, and B needs a build
         self.file(f"{ROMS}/Copy [{A}].nup.tmp", "t" * 100)  # a stopped copy
         self.file(f"{APP}/packs/tmp-1.tmp", "t")
+        self.file(f"{APP}/ctl/pc.json.tmp", "{}")  # the PC link's write, mid-rename: not a leftover
         self.file("/storage/emulated/0/Download/movie.mp4.tmp", "t")  # not a place the PC copies to
         self.pack(f"{ROMS}/0100000000990000-work/android-pack", "0100000000990000", 0, PACKER, "")  # its game is gone
         # the app's own work beside its games is no leftover: a -work with no pack, and the build folder's untagged .nup
