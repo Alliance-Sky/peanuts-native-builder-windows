@@ -13,6 +13,16 @@ Windows 10 or 11, 64-bit. The space a game needs is shown before a build starts.
 
 The files are not signed. If Windows says "Windows protected your PC", choose **More info**, then **Run anyway**.
 
+## New in 1.2
+
+| Every save backed up | When a game stops | An update you downloaded |
+|---|---|---|
+| ![The backups of a game from two devices](https://raw.githubusercontent.com/davdxpx/peanuts-native-builder-windows/main/docs/builder-saves.png) | ![A game that stopped, with Make a report](https://raw.githubusercontent.com/davdxpx/peanuts-native-builder-windows/main/docs/builder-report-stopped.png) | ![An update found in a watched folder, offered for two devices](https://raw.githubusercontent.com/davdxpx/peanuts-native-builder-windows/main/docs/builder-watch-notice.png) |
+
+- **Saves.** Each time a device connects, and after a game on it is closed, the saves that changed are backed up on the PC. Next to each game, **Saves** lists the backups from every device: put an earlier save back, or take one to another device. The device's own save is backed up first, and the new one is checked before it is swapped in. Backups stay on the PC; **Settings › Saves** shows their space and what is kept.
+- **When a game stops.** The next time the device is plugged in, the builder fetches the game's log, and the game's row says when it stopped. **Make a report** puts the log, the device, the app and the pack into one folder, with your folder names and the device's serial number left out, for you to read and post yourself. Testers can follow the device's live log.
+- **Watched folders.** Add your Downloads folder, or any other, in **Settings › Library › Watched folders**. When an update or DLC for a game in your library lands there, the builder offers to build it and copy it to every device that has the game. A new game gets a **Build** offer. Files still downloading are left alone.
+
 ## New in 1.1
 
 | Bring a device up to date | Builds and copies in one list |
