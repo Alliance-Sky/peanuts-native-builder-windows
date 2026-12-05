@@ -12,6 +12,7 @@ Standalone Windows desktop builder for [Peanuts Native](https://github.com/igawa
 
 ## Features
 - **Drop a game, see the game**: drop `.nsp`, `.xci`, `.nsz`, `.xcz` or `.nup` files or a dump folder on the window. It shows the game's picture, version and DLC, and says before the build whether this version is supported, whether it has to be built on the device, and whether there is enough space.
+- **The update a game is missing**: when a version is not supported, the Build page names the update the profile wants and finds it next to the base file, in the watched folders or in the library. **Add update or DLC** adds a game's update or DLC and refuses files of another game; **In this game** lists the game's files and takes one out again.
 - **Zero manual setup**: Bundles Python 3.14, Capstone 5, `lz4`, `zbic`, `spirv-val`, .NET 10 runtime, `nximport_cli.exe`, `adb`, and the locked shader translator.
 - **The look of Peanuts Native**: its colours by day and by night, its icons, its drifting peanuts, and the peanut that cracks open while a build runs. Light, Dark or the Windows setting. Motion follows Windows' animation setting and can be reduced.
 - **Several games in a row**: drop several games, or a folder of them, and they build one after another in **Tasks**, each with its own log, the taskbar showing the progress, and the list kept across a restart.
