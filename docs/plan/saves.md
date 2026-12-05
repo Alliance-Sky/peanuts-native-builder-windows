@@ -45,6 +45,10 @@ Backup, restore and taking a save to another device are part of 1.2. Continuing 
 - **Keeping track.** For each device and game, the PC knows which backup it last saw or gave.
 - **One device moved on.** When a device connects whose save is still the one the PC knows, and another device has a newer one, the PC offers "Continue Zelda where you left it on the Thor (today 14:02)?".
 - **Both moved on.** When both saves changed, the PC shows both with their times and asks which one goes on the device. The other one stays a backup.
+- **Only with a yes.** The question comes once the device is read and its saves are backed up. Nothing goes on the device until the user says yes, and never while a game runs or the app builds. A yes puts the save on as a restore does: the device's own save is backed up first.
+- **Not now.** The other device's save is not offered on this device again until it changes.
+- **The backup a device holds stays.** The keep rule never drops the backup a device holds now, so the PC can still tell whether its save moved on.
+- **Turning it off.** Settings › Saves › Offer to continue on another device: on by default. It needs the backups of Settings › Devices.
 - **Why it waits until 1.3:** the backups of 1.2 should run on real devices for a while before the PC puts saves on devices by itself.
 
 ## Done when

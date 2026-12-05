@@ -6,8 +6,8 @@
 
 | File | What it is |
 |---|---|
-| **PeanutsBuilder-Setup.exe** | Installs for your user only, no admin rights needed, with a Start menu entry and a desktop icon. Over an older version it replaces the program and keeps your settings. |
-| **PeanutsBuilder-Windows-Portable.zip** | Nothing to install: unpack it into its own folder and start `PeanutsBuilder.exe`. |
+| **PeanutsBuilder-Setup-{builder}.exe** | Installs for your user only, no admin rights needed, with a Start menu entry and a desktop icon. Over an older version it replaces the program and keeps your settings. |
+| **PeanutsBuilder-Windows-Portable-{builder}.zip** | Nothing to install: unpack it into its own folder and start `PeanutsBuilder.exe`. |
 
 Windows 10 or 11, 64-bit. The space a game needs is shown before a build starts.
 

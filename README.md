@@ -1,44 +1,128 @@
-# Peanuts Native Builder for Windows
+<!-- Developed by @davdxpx -->
+<h1 align="center">Peanuts Native Builder</h1>
 
-Standalone Windows desktop builder for [Peanuts Native](https://github.com/igawa6/peanuts-native) in the app's own look, with a bundled packer environment and one-click profile updates.
+<p align="center">
+  Builds <a href="https://github.com/igawa6/peanuts-native">Peanuts Native</a> packs on a Windows PC and looks after the Android devices that play them.
+</p>
 
-| Drop a game | Ready to build | Building |
-|---|---|---|
-| ![The start in the light look](docs/builder-start.png) | ![A game recognised from its files](docs/builder-ready.png) | ![A build with its steps](docs/builder-building.png) |
+<p align="center">
+  <a href="https://github.com/davdxpx/peanuts-native-builder/releases/latest"><img alt="latest release" src="https://img.shields.io/github/v/release/davdxpx/peanuts-native-builder?label=release&color=brightgreen"></a>
+  <a href="https://github.com/davdxpx/peanuts-native-builder/releases"><img alt="downloads" src="https://img.shields.io/github/downloads/davdxpx/peanuts-native-builder/total"></a>
+  <a href="LICENSE"><img alt="license" src="https://img.shields.io/github/license/davdxpx/peanuts-native-builder?color=blue"></a>
+  <img alt="platform" src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20x64-0078D6">
+</p>
 
-| Bring a device up to date | Builds and copies in one list | Every pack you built |
-|---|---|---|
-| ![The plan for two devices, with sizes, times and ticks](docs/builder-plan.png) | ![Tasks: a build, copies beside it and a device that waits](docs/builder-tasks.png) | ![The library with a pack's details](docs/builder-library.png) |
+<p align="center">
+  <img src="docs/builder-tasks.png" alt="Tasks: a game building, its copies to an AYN Thor and a Pixel 8 waiting beside it" width="760">
+</p>
 
-## Features
-- **Drop a game, see the game**: drop `.nsp`, `.xci`, `.nsz`, `.xcz` or `.nup` files or a dump folder on the window. It shows the game's picture, version and DLC, and says before the build whether this version is supported, whether it has to be built on the device, and whether there is enough space.
-- **Zero manual setup**: Bundles Python 3.14, Capstone 5, `lz4`, `zbic`, `spirv-val`, .NET 10 runtime, `nximport_cli.exe`, `adb`, and the locked shader translator.
-- **The look of Peanuts Native**: its colours by day and by night, its icons, its drifting peanuts, and the peanut that cracks open while a build runs. Light, Dark or the Windows setting. Motion follows Windows' animation setting and can be reduced.
-- **Several games in a row**: drop several games, or a folder of them, and they build one after another in **Tasks**, each with its own log, the taskbar showing the progress, and the list kept across a restart.
-- **Devices**: plug in a phone or a handheld, or pair it over Wi-Fi, and the builder knows it, also while it is away. For every game on it you see whether it is ready to play, has an update waiting on the PC, needs a build or could get a newer one, and what takes up space for nothing. Copies send only what changed, carry on after a pulled cable and never leave a game half copied.
-- **Bring it up to date**: one button on a device, or on all of them, makes a plan from what each device has: what to build, what to copy, what fits and how long it takes. Each game is built once and copied to every device that needs it, two devices at a time, beside the build. Tasks for a device that is away wait until it is plugged in, tasks for a device whose game is running wait until it is closed, and the app is told to look for the new games.
-- **Set up a device**: plug in a new phone or handheld and press **Set up**. It installs the official Peanuts Native, checked against its SHA-256, shows what to pick in the app's first start, copies the games that fit and brings your saves. **Like my Thor** takes the games you played last on another device. A save the device has is never replaced, and an app signed with another key is never uninstalled.
-- **Saves**: each time a device connects, and after a game on it is closed, the saves that changed are backed up on the PC. Next to each game, **Saves** lists the backups from every device: put an earlier save back, or take one to another device. The device's own save is backed up first, and the new one is checked before it is swapped in. Backups stay on the PC; Settings › Saves shows their space and what is kept.
-- **When a game stops on a device**: the next time the device is plugged in, the builder fetches the game's log, and the game's row says when it stopped. **Make a report** puts the log, the device, the app and the pack into one folder, with your folders and the device's serial number left out, for you to read and post yourself. Testers can follow the device's live log.
-- **Library**: every pack you built, with the builder and Peanuts Native that made it, its size, and whether it is out of date. Copy it to the phone, export it or build it again from its card.
-- **Watched folders**: pick folders such as Downloads in **Settings › Library**. A game file that lands there counts once it has stopped growing. An update or DLC for a game in the library is offered to every device that has the game with **Build and copy**, and a new game with **Build**.
-- **To the phone**: copy the pack over USB debugging after the build, or export a ready folder to the phone or an SD card.
-- **Storage**: **Tools › Storage** shows what the builder's own files take on disk and frees them with one click. Your game files and `prod.keys` are never touched.
-- **Updates itself**: once a day it looks for a new builder, downloads it, checks it and installs it, never during a build.
-- **Always up-to-date game profiles**:
-  - **Games** lists every game with a profile. **Update profiles** pulls the latest ones from `igawa6/peanuts-native` (`dev`) whenever `dmsh_chain.lock` is compatible.
-  - Every new `igawa6/peanuts-native` main release gets a builder release with a new portable `.zip` and Windows installer `.exe`.
+A PC builds a game much faster than a phone. Drop your game on the window, build it, and the builder copies it to
+every device that should have it, keeps their saves backed up and tells you when a game stopped.
 
 ## Download
-Grab the latest `PeanutsBuilder-Windows-Portable.zip` or `PeanutsBuilder-Setup.exe` from [Releases](https://github.com/davdxpx/peanuts-native-builder/releases). Each release is titled with the builder's own version and the Peanuts Native version it is based on, for example **Peanuts Native Builder 1.0.0 – based on Peanuts Native 0.1.11**. Every new Peanuts Native version gets a builder release of its own. From 1.0 on, an installed builder updates itself.
 
-What comes next is planned in [docs/plan](docs/plan/README.md): the PC looks after every device that plays Peanuts Native.
+Get the newest version from the **[latest release](https://github.com/davdxpx/peanuts-native-builder/releases/latest)**.
+It has two files; take one:
+
+| File | Take it if |
+|---|---|
+| **Setup** (`.exe`) | You want it installed. It installs for your user only, no admin rights needed, with a Start menu entry and a desktop icon, and keeps itself up to date. |
+| **Portable** (`.zip`) | You want nothing installed. Unpack it into a folder anywhere, also on a USB stick, and start `PeanutsBuilder.exe`. It updates itself in that folder. |
+
+- **Windows 10 or 11, 64-bit.** Everything else comes with it: Python, the packer, the shader translator, .NET and adb.
+- **The files are not signed.** If Windows says "Windows protected your PC", choose **More info**, then **Run anyway**.
+- **Bring your own `prod.keys` and game dumps.** The builder contains no keys, firmware or game files and never
+  downloads any. It only builds games you dumped from your own console.
+
+## What it does
+
+### Build
+
+<img src="docs/builder-ready.png" alt="A game recognised from its files, ready to build" width="560">
+
+- **Drop a game.** Drop `.nsp`, `.xci`, `.nsz`, `.xcz` or `.nup` files, or a dump folder, on the window.
+- **See it before you build.** Its picture, version and DLC, whether that version is supported and whether there is
+  enough space.
+- **Several in a row.** Drop five games, or a folder of them, and they build one after another in **Tasks**. The list
+  is still there after a restart.
+- **Library.** Every pack you built, with what made it and whether it is out of date. Copy, export or build it again
+  from its card.
+
+### Devices
+
+<img src="docs/builder-plan.png" alt="Bring all devices up to date: what to build and copy for an AYN Thor and a Pixel 8" width="560">
+
+- **Know every device.** Plug in a phone or a handheld, or pair it over Wi-Fi. For each game on it you see whether it
+  is ready, has an update waiting or needs a build, also while the device is away.
+- **Bring it up to date.** One button plans what to build and copy, what fits and how long it takes. Each game is
+  built once and copied to every device that needs it.
+- **Copies that resume.** Only what changed is sent, a pulled cable is no problem, and no game is left half copied.
+- **On the device.** While a device is plugged in, its Peanuts Native can show what the PC is doing for it and
+  fetch games from the PC with one tap, once the app supports it.
+
+### Saves and setup
+
+<img src="docs/builder-saves.png" alt="The save backups of a game from an AYN Thor and a Pixel 8" width="560">
+
+- **Backups.** Each time a device connects, and after a game on it is closed, the saves that changed are backed up on
+  the PC.
+- **Restore.** Put an earlier save back, or take one to another device. The device's own save is backed up first.
+- **Continue on another device.** Played on the Thor, now the Pixel is plugged in? The builder offers to put the
+  newer save on it, and asks which one when both changed.
+- **Set up a new device.** Plug it in and press **Set up**: it installs the official Peanuts Native, then copies the
+  games that fit and your saves. **Like my Thor** takes the games you played last on another device.
+
+### When something goes wrong
+
+<img src="docs/builder-report-stopped.png" alt="A game that stopped on an AYN Thor, with Make a report" width="560">
+
+- **Problem report.** When a game stopped, the builder fetches its log the next time the device is plugged in.
+  **Make a report** puts the log, the device, the app and the pack in one folder, with your folder names and the
+  serial number left out.
+- **Live log.** Follow what Peanuts Native and its game write on the device, as it comes.
+
+### Watched folders
+
+<img src="docs/builder-watch-notice.png" alt="An update found in a watched folder, offered for an AYN Thor and a Pixel 8" width="560">
+
+Add your Downloads folder, or any other. When an update or DLC for a game in your library lands there, the builder
+offers to build it and copy it to every device that has the game. A new game gets a **Build** offer.
+
+## How it works
+
+The PC is the workshop: game files, `prod.keys`, built packs and save backups live there, and building happens there.
+A device is the console: it keeps only the games it plays, their packs and their saves.
+
+- The builder talks only to the adb server and to the app's own control interface. It starts an adb server only when
+  none runs, and never stops one.
+- It never deletes anything on a device without asking first, naming the files and their size.
+- It never uninstalls the app, and it does nothing on a device while a game runs there.
 
 ## Development
-`gui/peanuts_gui_win.py` is everything without a window, `gui/builder_app.py` the window's state, `gui/qml` what it draws (`Look.qml` has the colours, type and motion). Put the portable release's `env`, `tools` and `upstream` folders beside `gui` and start `env\python.exe gui\peanuts_gui_win.py`.
+
+| Path | What it is |
+|---|---|
+| `gui/peanuts_gui_win.py` | The core: everything without a window. |
+| `gui/builder_app.py` | The window's state. |
+| `gui/qml/` | What the window draws. `Look.qml` has the colours, type and motion. |
+| `tests/` | The tests, with a stand-in adb server in `fake_adb.py`. |
+
+Put the `env`, `tools` and `upstream` folders of the portable release beside `gui`, then:
 
 ```bat
+env\python.exe gui\peanuts_gui_win.py
 env\python.exe -m unittest discover -s tests -v
 ```
 
-The window is made with [Qt for Python](https://doc.qt.io/qtforpython-6/) (LGPL-3.0). The icons and the peanut are from Peanuts Native.
+## Roadmap
+
+1.3 brings a much smaller download, with the game data the builder needs fetched only when a game needs it. What is
+planned is in [docs/plan](docs/plan/README.md).
+
+## Credits and licence
+
+- The window is made with [Qt for Python](https://doc.qt.io/qtforpython-6/), licensed under the LGPL-3.0.
+- The icons and the peanut come from [Peanuts Native](https://github.com/igawa6/peanuts-native).
+- The builder is released under the [MIT License](LICENSE), copyright 2026 Alliance-Sky.
+
+Not affiliated with Nintendo.

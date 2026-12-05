@@ -22,6 +22,7 @@ from test_control import FakeApp
 
 SERIAL, TEST, TID, OTHER = "7f4b4626", "dev.nxnative.android.test.peanuts", "01006F8002326000", "0100000000B10000"
 SAVES = control.app_dir(TEST) + "/saves"
+PIXEL = "R5CT30"
 GAME_IN_FRONT = "dev.nxnative.android.peanuts/dev.nxnative.android.GameActivity"
 
 
@@ -77,7 +78,28 @@ class Device(unittest.TestCase):
         return [r.split(" ", 1)[1] for r in self.asked("sync:RCV2 ", "sync:RECV ")]
 
     def sent(self) -> list[str]:
-        return [r.split(" ", 1)[1] for r in self.asked("sync:SND2 ", "sync:SEND ")]
+        """What was written on the device, but the PC link's pc.json (pclink.py), which it keeps fresh beside any save work."""
+        return [r.split(" ", 1)[1] for r in self.asked("sync:SND2 ", "sync:SEND ") if "/ctl/pc.json" not in r]
+
+    def played_on_the_pixel(self) -> tuple[str, str]:
+        """The Thor's save was backed up and given to the Pixel, which played on; the Thor holds that save again. One storage stands for
+        both devices: the device names the PC reads are swapped. Returns (the Thor's backup, the Pixel's newer one)."""
+        saves.backup(SERIAL, TEST)
+        thor = saves.seen(SERIAL)[TID]["id"]
+        with mock.patch.object(saves, "serial_of", return_value=PIXEL):
+            saves.put(SERIAL, TEST, TID, thor)
+            later(self.save / TID / "save.bin", b"played on the Pixel")
+            pixel = saves.backup(SERIAL, TEST)[0]["id"]
+        saves.put(SERIAL, TEST, TID, thor)  # the Thor's own save, as it was when the PC last saw it
+        self.assertEqual(saves.seen(SERIAL)[TID]["id"], thor)
+        self.assertEqual(saves.seen(PIXEL)[TID]["id"], pixel)
+        return thor, pixel
+
+    def look(self) -> dict | None:
+        """The Thor connects: its backup, then the question due for the game."""
+        was, looked = saves.seen(SERIAL), {}
+        saves.backup(SERIAL, TEST, looked=looked)
+        return saves.offer(SERIAL, TID, was.get(TID), looked[TID])
 
 
 class SavesTest(Device):
@@ -191,6 +213,65 @@ class SavesTest(Device):
         saves.backup(SERIAL, TEST)
         self.assertEqual(saves.last_played(SERIAL), {TID: listed[0]["changed"]})
         self.assertEqual(saves.last_played("R5CT30"), {TID: listed[0]["changed"]})
+
+    def test_continue_where_another_device_left_off(self) -> None:
+        import devices
+
+        devices.save(devices.devices_file(), [{"serial": PIXEL, "name": "Pixel 8"}, {"serial": SERIAL, "name": "Thor"}])
+        thor, pixel = self.played_on_the_pixel()
+        o = self.look()
+        self.assertEqual((o["kind"], o["theirs"]["id"], o["theirs"]["device"], o["mine"]), ("one", pixel, "Pixel 8", None))
+        changed = o["theirs"]["changed"]
+        self.assertEqual(saves.continue_words("Thor", "Zelda", o),
+                         {"title": f"Continue Zelda where you left it on the Pixel 8 ({saves.when(changed).lower()})?",
+                          "detail": "The Thor's save is backed up first and stays in the backups.", "rows": []})
+        self.assertEqual(self.look()["theirs"]["id"], pixel)  # asked again until it is answered
+
+        self.fake.requests.clear()
+        saves.put(SERIAL, TEST, TID, pixel)  # the yes
+        self.assertEqual((self.save / TID / "save.bin").read_bytes(), b"played on the Pixel")
+        self.assertEqual(saves.seen(SERIAL)[TID]["id"], pixel)
+        self.assertIsNone(self.look())  # the Thor holds the newest save now
+
+    def test_both_devices_moved_on(self) -> None:
+        thor, pixel = self.played_on_the_pixel()
+        later(self.save / TID / "save.bin", b"played on the Thor as well")
+        o = self.look()
+        mine = saves.seen(SERIAL)[TID]["id"]
+        self.assertNotEqual(mine, thor)
+        self.assertEqual((o["kind"], o["theirs"]["id"], o["mine"]["id"]), ("both", pixel, mine))
+        words = saves.continue_words("Thor", "Zelda", o)
+        self.assertEqual(words["title"], "Which save of Zelda goes on the Thor?")
+        self.assertEqual([r["id"] for r in words["rows"]], [pixel, mine])
+        self.assertEqual([r["title"] for r in words["rows"]], [f"The {PIXEL}'s", "The Thor's own"])  # no name on this PC: its serial
+        self.assertTrue(words["rows"][1]["value"].endswith("· Stays as it is"))
+
+    def test_nothing_is_offered_when_nothing_moved_on(self) -> None:
+        self.assertIsNone(self.look())  # the first look: the PC knew no save on the Thor
+        self.assertIsNone(self.look())  # no other device has the game
+        thor, pixel = self.played_on_the_pixel()
+        saves.see(SERIAL, TID, no=pixel)
+        self.assertIsNone(self.look())  # turned down: not asked again until the Pixel's save changes
+        with mock.patch.object(saves, "serial_of", return_value=PIXEL):
+            saves.put(SERIAL, TEST, TID, thor)  # the Pixel went back to the Thor's save
+        saves.put(SERIAL, TEST, TID, thor)
+        self.assertIsNone(self.look())  # both hold the same save
+        later(self.save / TID / "save.bin", b"played on the Thor")
+        self.assertIsNone(self.look())  # only the Thor moved on
+
+    def test_the_save_a_device_holds_outlives_the_keep_rule(self) -> None:
+        made = saves.backup(SERIAL, TEST)[0]
+        later(self.save / TID / "save.bin", b"later")
+        newer = saves.backup(SERIAL, TEST)[0]
+        old = saves.store() / TID / f"{made['id']}.json"
+        old.write_text(json.dumps({**json.loads(old.read_text(encoding="utf-8")), "made": newer["made"] - 1}), encoding="utf-8")
+        saves.see(SERIAL, TID, made["id"])  # the Thor holds the older save of the two
+        year = newer["made"] + 400 * 86400  # a year on, the rule keeps one backup of that month
+        saves.prune(TID, SERIAL, year)
+        self.assertEqual(sorted(r["id"] for r in saves.records(TID, SERIAL)), sorted([made["id"], newer["id"]]))
+        saves.see(SERIAL, TID, newer["id"])
+        saves.prune(TID, SERIAL, year)
+        self.assertEqual([r["id"] for r in saves.records(TID, SERIAL)], [newer["id"]])
 
     def test_no_backup_and_no_restore_while_a_game_runs_or_the_app_builds(self) -> None:
         saves.backup(SERIAL, TEST)
@@ -372,6 +453,48 @@ class SavesWindowTests(Device):
         self.status({"library": [{"title_id": TID, "picked": True}]})
         self.hub.settled.emit(SERIAL, SERIAL, TEST)
         self.wait(lambda: s.forGame(SERIAL, TID)["picked"])
+
+    def test_continue_is_asked_and_nothing_put_without_a_yes(self):
+        from PySide6.QtCore import QObject
+
+        import devices
+
+        s = self.backend.saves
+        self.hub.records[SERIAL]["inventory"] = {"games": [{"title_id": TID, "name": "Zelda"}]}
+        self.hub._save()
+        devices.save(devices.devices_file(), [*devices.load(devices.devices_file()), {"serial": PIXEL, "name": "Pixel 8"}])
+        thor, pixel = self.played_on_the_pixel()
+        window = self.engine.rootObjects()[0]
+        sheet = window.findChild(QObject, "continue")
+        self.fake.requests.clear()
+        self.hub.settled.emit(SERIAL, SERIAL, TEST)
+        self.wait(lambda: s.offer.get("title"))
+        self.assertRegex(s.offer["title"], r"^Continue Zelda where you left it on the Pixel 8 \(today \d\d:\d\d\)\?$")
+        self.wait(lambda: sheet.property("opened"))
+        self.assertEqual(self.sent(), [])  # asked, nothing put
+
+        s.carryOn("")  # Not now
+        self.wait(lambda: not sheet.property("opened") and not s.working)
+        self.wait(lambda: saves.seen(SERIAL)[TID].get("no") == pixel)
+        self.hub.settled.emit(SERIAL, SERIAL, TEST)
+        self.wait(lambda: not s.working)
+        self.assertEqual((s.offer, self.sent()), ({}, []))  # turned down: not asked again
+        self.assertEqual((self.save / TID / "save.bin").read_bytes(), b"first")
+
+        self.backend.setPref("continueSaves", "off")
+        saves.see(SERIAL, TID, no="")
+        self.hub.settled.emit(SERIAL, SERIAL, TEST)
+        self.wait(lambda: not s.working)
+        self.assertEqual(s.offer, {})  # switched off
+
+        self.backend.setPref("continueSaves", "on")
+        self.hub.settled.emit(SERIAL, SERIAL, TEST)
+        self.wait(lambda: s.offer.get("theirs") == pixel and not s.working)
+        s.carryOn(pixel)  # the yes
+        self.wait(lambda: s.busy == "")
+        self.assertEqual((self.save / TID / "save.bin").read_bytes(), b"played on the Pixel")
+        self.assertEqual(saves.seen(SERIAL)[TID]["id"], pixel)
+        self.wait(lambda: not sheet.property("opened"))
 
     def test_the_sheets_and_settings_draw_without_an_error(self):
         from PySide6.QtCore import Q_ARG, QMetaObject, QObject

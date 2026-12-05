@@ -83,6 +83,14 @@ AppPage {
                 title: "What is kept"
                 value: "Every backup of the last 7 days, then one a day up to 30 days, then one a month. Backups stay on this PC and are never uploaded."
             }
+            Toggle {
+                pic: "companion"
+                title: "Offer to continue on another device"
+                on: backend.prefs.continueSaves !== "off"
+                onText: "When a device connects whose save of a game is older than another device's, the PC asks whether to put the newer one on it. It never puts a save without asking."
+                offText: "The PC does not ask. Saves go on a device only from Devices › a device › Saves."
+                onFlipped: to => backend.setPref("continueSaves", to ? "on" : "off")
+            }
             Setting {
                 live: false
                 pic: "game"
