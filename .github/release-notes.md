@@ -17,7 +17,7 @@ The files are not signed. If Windows says "Windows protected your PC", choose **
 
 | Every save backed up | When a game stops | An update you downloaded |
 |---|---|---|
-| ![The backups of a game from two devices](https://raw.githubusercontent.com/davdxpx/peanuts-native-builder-windows/main/docs/builder-saves.png) | ![A game that stopped, with Make a report](https://raw.githubusercontent.com/davdxpx/peanuts-native-builder-windows/main/docs/builder-report-stopped.png) | ![An update found in a watched folder, offered for two devices](https://raw.githubusercontent.com/davdxpx/peanuts-native-builder-windows/main/docs/builder-watch-notice.png) |
+| ![The backups of a game from two devices](https://raw.githubusercontent.com/davdxpx/peanuts-native-builder/main/docs/builder-saves.png) | ![A game that stopped, with Make a report](https://raw.githubusercontent.com/davdxpx/peanuts-native-builder/main/docs/builder-report-stopped.png) | ![An update found in a watched folder, offered for two devices](https://raw.githubusercontent.com/davdxpx/peanuts-native-builder/main/docs/builder-watch-notice.png) |
 
 - **Saves.** Each time a device connects, and after a game on it is closed, the saves that changed are backed up on the PC. Next to each game, **Saves** lists the backups from every device: put an earlier save back, or take one to another device. The device's own save is backed up first, and the new one is checked before it is swapped in. Backups stay on the PC; **Settings › Saves** shows their space and what is kept.
 - **When a game stops.** The next time the device is plugged in, the builder fetches the game's log, and the game's row says when it stopped. **Make a report** puts the log, the device, the app and the pack into one folder, with your folder names and the device's serial number left out, for you to read and post yourself. Testers can follow the device's live log.
@@ -28,7 +28,7 @@ The files are not signed. If Windows says "Windows protected your PC", choose **
 
 | Bring a device up to date | Builds and copies in one list |
 |---|---|
-| ![The plan for two devices](https://raw.githubusercontent.com/davdxpx/peanuts-native-builder-windows/main/docs/builder-plan.png) | ![Tasks: a build, copies beside it and a device that waits](https://raw.githubusercontent.com/davdxpx/peanuts-native-builder-windows/main/docs/builder-tasks.png) |
+| ![The plan for two devices](https://raw.githubusercontent.com/davdxpx/peanuts-native-builder/main/docs/builder-plan.png) | ![Tasks: a build, copies beside it and a device that waits](https://raw.githubusercontent.com/davdxpx/peanuts-native-builder/main/docs/builder-tasks.png) |
 
 - **Devices.** A new **Devices** tab. Plug in a phone or a handheld, or pair it over Wi-Fi, and the builder knows it, also while it is away. For every game on it you see whether it is ready to play, has an update waiting on the PC, needs a build or could get a newer one, and what takes up space for nothing. Copies send only what changed, carry on after a pulled cable and never leave a game half copied.
 - **Bring it up to date.** One button on a device, or **Bring all devices up to date**, makes a plan from what each device has: which games need a build, which only a copy, what does not fit, and how long it takes. You tick what you want and press **Start**. Each game is built once, however many devices need it, and copied to each of them.
@@ -38,7 +38,7 @@ The files are not signed. If Windows says "Windows protected your PC", choose **
 
 | Several games in a row | Every pack you built |
 |---|---|
-| ![Up next: one game built, one building, two waiting](https://raw.githubusercontent.com/davdxpx/peanuts-native-builder-windows/main/docs/builder-queue.png) | ![The library with a pack's details](https://raw.githubusercontent.com/davdxpx/peanuts-native-builder-windows/main/docs/builder-library.png) |
+| ![Up next: one game built, one building, two waiting](https://raw.githubusercontent.com/davdxpx/peanuts-native-builder/main/docs/builder-queue.png) | ![The library with a pack's details](https://raw.githubusercontent.com/davdxpx/peanuts-native-builder/main/docs/builder-library.png) |
 
 - **Its own version.** The builder now has version numbers of its own. This is 1.0.0, and every release says which Peanuts Native it is based on. Every new Peanuts Native version gets a builder release of its own.
 - **Several games in a row.** Drop five games, or a folder full of them, and they build one after another, overnight if need be. **Up next** shows what waits: move a game up or down, take one out, or stop them all. Each build keeps its own log, the taskbar button shows how far the list is, a card at the end says what was built, and the list is still there after a restart.
@@ -50,7 +50,7 @@ The look of Peanuts Native, the game shown before the build and the step-by-step
 
 | Drop a game | Ready to build | Building |
 |---|---|---|
-| ![The start](https://raw.githubusercontent.com/davdxpx/peanuts-native-builder-windows/main/docs/builder-start.png) | ![A game recognised from its files](https://raw.githubusercontent.com/davdxpx/peanuts-native-builder-windows/main/docs/builder-ready.png) | ![A build with its steps](https://raw.githubusercontent.com/davdxpx/peanuts-native-builder-windows/main/docs/builder-building.png) |
+| ![The start](https://raw.githubusercontent.com/davdxpx/peanuts-native-builder/main/docs/builder-start.png) | ![A game recognised from its files](https://raw.githubusercontent.com/davdxpx/peanuts-native-builder/main/docs/builder-ready.png) | ![A build with its steps](https://raw.githubusercontent.com/davdxpx/peanuts-native-builder/main/docs/builder-building.png) |
 
 ## Three steps
 
