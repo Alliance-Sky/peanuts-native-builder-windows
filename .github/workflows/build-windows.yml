@@ -25,6 +25,9 @@ jobs:
       upstream_sha: ${{ steps.check.outputs.upstream_sha }}
       app_version: ${{ steps.check.outputs.app_version }}
       builder_version: ${{ steps.check.outputs.builder_version }}
+      apk_name: ${{ steps.check.outputs.apk_name }}
+      apk_tag: ${{ steps.check.outputs.apk_tag }}
+      apk_sha: ${{ steps.check.outputs.apk_sha }}
     steps:
       - name: Checkout builder repo
         uses: actions/checkout@v4
@@ -38,7 +41,8 @@ jobs:
         run: |
           set -euo pipefail
           SHA=$(gh api repos/igawa6/peanuts-native/commits/dev --jq '.sha[:8]')
-          APP_VER=$(gh api repos/igawa6/peanuts-native/releases/latest --jq '.tag_name' | sed -E 's/^v//; s/-.*//')
+          APP_TAG=$(gh api repos/igawa6/peanuts-native/releases/latest --jq '.tag_name')
+          APP_VER=$(echo "$APP_TAG" | sed -E 's/^v//; s/-.*//')
           BUILDER=$(gh release list --repo "${{ github.repository }}" --limit 1000 --json tagName --jq '.[].tagName' | python3 .github/scripts/release_version.py VERSION)
           echo "upstream_sha=${SHA}" >> "$GITHUB_OUTPUT"
           echo "app_version=${APP_VER}" >> "$GITHUB_OUTPUT"
@@ -60,6 +64,20 @@ jobs:
             else
               echo "Peanuts Native ${APP_VER} is out, the latest builder release is based on ${BASE}."
               RELEASE=true
+            fi
+          fi
+          if [ "$BUILD" = true ]; then
+            # the app setup installs (docs/plan/setup.md): its name, tag and SHA-256 go into release.json as peanuts_apk
+            APK="PeanutsNative-${APP_VER}.apk"
+            if gh release download "$APP_TAG" --repo igawa6/peanuts-native --pattern "$APK" --output peanuts.apk; then
+              APK_SHA=$(sha256sum peanuts.apk | cut -d' ' -f1)
+              rm -f peanuts.apk
+              echo "apk_name=${APK}" >> "$GITHUB_OUTPUT"
+              echo "apk_tag=${APP_TAG}" >> "$GITHUB_OUTPUT"
+              echo "apk_sha=${APK_SHA}" >> "$GITHUB_OUTPUT"
+              echo "${APK} (${APP_TAG}): ${APK_SHA}"
+            else
+              echo "::warning::${APK} is not in the release ${APP_TAG}: release.json gets no peanuts_apk."
             fi
           fi
           echo "should_build=${BUILD}" >> "$GITHUB_OUTPUT"
@@ -243,12 +261,20 @@ jobs:
             Replace('{sha}', '${{ needs.check-upstream.outputs.upstream_sha }}').
             Replace('{sums}', ($sums -join "`n")) | Set-Content -Encoding utf8NoBOM dist\release-notes.md
           # self-update reads this file; keep its shape (docs/specs/versioning.md)
-          [ordered]@{
+          $info = [ordered]@{
             builder = "${{ needs.check-upstream.outputs.builder_version }}"
             peanuts = "${{ needs.check-upstream.outputs.app_version }}"
             upstream = "${{ needs.check-upstream.outputs.upstream_sha }}"
             files = $hashes
-          } | ConvertTo-Json | Set-Content -Encoding utf8NoBOM dist\release.json
+          }
+          if ("${{ needs.check-upstream.outputs.apk_sha }}") {
+            $info.peanuts_apk = [ordered]@{
+              name = "${{ needs.check-upstream.outputs.apk_name }}"
+              tag = "${{ needs.check-upstream.outputs.apk_tag }}"
+              sha256 = "${{ needs.check-upstream.outputs.apk_sha }}"
+            }
+          }
+          $info | ConvertTo-Json | Set-Content -Encoding utf8NoBOM dist\release.json
           Get-Content dist\release.json
 
       - name: What the release would be

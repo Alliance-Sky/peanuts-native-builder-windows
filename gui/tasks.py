@@ -3,8 +3,8 @@
 work each device task does on a thread.
 
     plan(devices, records) -> {"lines", "notes"}
-        devices: [{serial, name, picture, package, free, speed, connected, games, leftovers}] (games and leftovers as the
-        inventory's findings give them); records: the library's [{id, app, name, version, number, state, inputsOk, size, took,
+        devices: [{serial, name, picture, package, free, speed, connected, games, leftovers, keep?}] (games and leftovers as the
+        inventory's findings give them; keep: bytes the ticked games must leave free, in the order the games come); records: the library's [{id, app, name, version, number, state, inputsOk, size, took,
         pack, game, inputs, kind, options}]. One line per game to bring, one for the leftovers to clean and one for the game
         files to move, each with "ticked".
     summary(lines) -> str
@@ -12,7 +12,7 @@ work each device task does on a thread.
     next_steps(rows, connected, now) -> (start, waits, ends)
         Which waiting device tasks start now, what the others wait for, and which end because their build did not finish.
     run(entry, transport, progress, stop, folder) -> dict
-        One device task: copy, clean, move or scan.
+        One device task: copy, clean, move, scan or saves (Bring my saves, setup.md).
 """
 from __future__ import annotations
 
@@ -22,8 +22,9 @@ import adb
 import control
 import transfers
 
-DEVICE_KINDS = ("copy", "clean", "move", "scan")
-KIND_WORDS = {"copy": "Copy to the {}", "clean": "Clean up on the {}", "move": "Move to the PC from the {}", "scan": "Tell the app on the {}"}
+DEVICE_KINDS = ("copy", "clean", "move", "scan", "saves")
+KIND_WORDS = {"copy": "Copy to the {}", "clean": "Clean up on the {}", "move": "Move to the PC from the {}", "scan": "Tell the app on the {}",
+              "saves": "Bring my saves to the {}"}
 BRING = ("build", "update_pc", "newer")  # the inventory's states a plan brings; newer starts unticked
 SETTLED = ("ready", "copied", "done", "stopped", "failed", "skipped")
 RECHECK = 10.0  # seconds between two looks at a device whose game runs
@@ -61,7 +62,7 @@ def _best(records: list[dict], app: str, version: int | None) -> dict | None:
 def plan(devices: list[dict], records: list[dict]) -> dict:
     lines, notes = [], []
     for d in devices:
-        room = d.get("free") or 0
+        room = (d.get("free") or 0) - (d.get("keep") or 0)
         if any(g.get("state") == "update_app" for g in d.get("games", [])):
             notes.append(f"Update Peanuts Native on the {d['name']} first. Until then the PC builds nothing for it.")
         for g in d.get("games", []):
@@ -124,6 +125,9 @@ def summary(p: dict) -> str:
         speeds = [p["devices"].get(line["serial"], {}).get("speed") for line in games]
         time_words = f", {minutes(sum(line['size'] / s for line, s in zip(games, speeds)))}" if all(speeds) else ""
         parts.append(f"Copy {len(games)} game{'s' if len(games) != 1 else ''} ({gb(size)}{time_words})")
+    n = sum(line["kind"] == "saves" for line in on)
+    if n:
+        parts.append(f"Bring {n} save{'s' if n != 1 else ''}")
     for kind, verb in (("clean", "Clean up"), ("move", "Move to the PC")):
         size = sum(line["size"] for line in on if line["kind"] == kind)
         if any(line["kind"] == kind for line in on):
@@ -163,6 +167,8 @@ def entries(p: dict, new_id) -> list[dict]:
             if line["kind"] == "game":
                 e.update(kind="copy", title_id=line["title_id"], record=line["record"], after=[builds[line["record"]]] if line["build"] else [])
                 copies.append(e["id"])
+            elif line["kind"] == "saves":
+                e.update(title_id=line["title_id"], backup=line["backup"])
             else:
                 e["items"] = [{k: f[k] for k in ("path", "size", "mtime")} for f in line["files"]]
             out.append(e)
@@ -267,6 +273,13 @@ def run(e: dict, transport: str, progress=None, stop=None, folder: Path | None =
         items = [confirmed[o["device"]] for o in moved if o["ok"] and o["mtime"] == confirmed[o["device"]]["mtime"] and o["size"] == confirmed[o["device"]]["size"]]
         gone = transfers.remove(transport, pkg, items)
         return {"state": "done", "note": f"Moved {len(gone)} to {folder}" + ("" if len(gone) == len(moved) else f". {len(moved) - len(gone)} stayed on the device")}
+    if e["kind"] == "saves":  # never over a save: one the device has, even one made since the plan, stays as it is
+        import saves
+
+        if saves.has_save(transport, pkg, e["title_id"]):
+            return {"state": "skipped", "note": "The device has a save of its own. It stays as it is"}
+        saves.put(transport, pkg, e["title_id"], e["backup"])
+        return {"state": "done", "note": "The save is on the device"}
     if e["kind"] == "scan":
         last = control.send(transport, pkg, "scan")
         return {"state": "done" if last.get("ok") else "failed", "note": "The app looked for new games" if last.get("ok") else last.get("message") or "The app did not scan"}
@@ -275,7 +288,7 @@ def run(e: dict, transport: str, progress=None, stop=None, folder: Path | None =
 
 def ended(exc: Exception, e: dict) -> tuple[str, str]:
     """(state, the row's words) for a device task that did not finish."""
-    what = {"copy": "Not copied", "clean": "Nothing removed", "move": "Not moved", "scan": "Not told"}[e["kind"]]
+    what = {"copy": "Not copied", "clean": "Nothing removed", "move": "Not moved", "scan": "Not told", "saves": "Save not put"}[e["kind"]]
     if isinstance(exc, transfers.Stopped):
         return "stopped", "Stopped. Nothing is left half done"
     if isinstance(exc, transfers.LowBattery):

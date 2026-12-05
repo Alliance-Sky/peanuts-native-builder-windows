@@ -8,6 +8,8 @@
 - host:version, host:devices-l and host:track-devices-l (fake.set_devices() sends the new list to every tracker);
 - host:transport:<serial>, then shell,v2,raw:<command>: the answer is shell(serial, command) -> (stdout, stderr, exit code); stdout
   may be an iterable of strings for a command that goes on (logcat): each is sent as it comes, and a client that closes ends it;
+- exec:cmd package install -r -S <size> (adb.install): the APK lands in fake.installs, and fake.install(serial, apk) gives the package
+  manager's answer ("Success\n" unless a test sets another, such as "Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: ...]\n");
 - host-serial:<serial>:features and host:host-features (fake.features; set it to "" for a server without sendrecv_v2);
 - sync: STAT, LIST, SEND and SND2 (with the file's time; zstd when asked; fake.modes keeps the mode each path was sent with), RECV
   and RCV2, QUIT on the folder;
@@ -54,6 +56,8 @@ class FakeAdb:
         self.denied: set[str] = set()  # device paths adb's shell may not read (sha256sum says Permission denied)
         self.free = 64 * 1024 ** 3  # bytes df gives as available
         self.battery = (100, 2)  # level, status (2 charging, 3 discharging)
+        self.installs: list[tuple[str, list[str], bytes]] = []  # (serial, the command's words, the APK) of every install
+        self.install: Callable[[str, bytes], str] = lambda serial, apk: "Success\n"  # the package manager's answer
         self._trackers: list[socket.socket] = []
         self._lock = threading.Lock()
         self._server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -172,6 +176,13 @@ class FakeAdb:
                             body = text.encode("utf-8")
                             conn.sendall(bytes([kind]) + struct.pack("<I", len(body)) + body)
                     conn.sendall(bytes([3]) + struct.pack("<I", 1) + bytes([code & 0xFF]))
+                    return
+                if serial and request.startswith("exec:cmd package install "):
+                    conn.sendall(b"OKAY")
+                    words = request.removeprefix("exec:").split()
+                    data = self._exact(conn, int(words[words.index("-S") + 1]))
+                    self.installs.append((serial, words, data))
+                    conn.sendall(self.install(serial, data).encode("utf-8"))
                     return
                 if serial and request == "sync:":
                     conn.sendall(b"OKAY")

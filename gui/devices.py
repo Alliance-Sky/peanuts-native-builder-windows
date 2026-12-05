@@ -331,6 +331,7 @@ class Hub(QObject):
             seen = "Over Wi-Fi" if over_wifi(transport) else "By cable"
         app = next((a for a in record.get("apps", []) if a["package"] == record.get("app")), {})
         whole, free = record.get("whole") or 0, record.get("free") or 0
+        older = app.get("package") == control.RELEASE and () < version_of(app.get("version", "")) < version_of(self.b.version)
         return {
             **{k: record.get(k, "") for k in ("serial", "name", "model", "maker", "android", "gpu", "app")},
             "picture": picture(record.get("maker", "") + " " + record.get("model", "")),
@@ -341,6 +342,9 @@ class Hub(QObject):
             "games": (findings or {}).get("games", []), "leftovers": (findings or {}).get("leftovers", []),
             "cleanSize": (findings or {}).get("cleanSize", ""), "stale": (findings or {}).get("stale", ""),
             "asOf": as_of(findings.get("read", "")) if findings and not transport else "",
+            # setup.md: Set up for a device with no Peanuts Native or no games in it; Update for a release app older than the builder's
+            "setup": bool(transport) and (state == "noapp" or (state == "ready" and findings is not None and not findings.get("games") and not findings.get("stale"))),
+            "update": older,
         }
 
     def _cards(self) -> list[dict]:
