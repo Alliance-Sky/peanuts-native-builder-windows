@@ -65,6 +65,13 @@ class SelfUpdateTests(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
 
+    def test_versioned_file_names_from_1_3(self) -> None:
+        sha = GOOD["files"]["PeanutsBuilder-Setup.exe"]
+        new = {**GOOD, "builder": "1.3.0", "files": {"PeanutsBuilder-Setup-1.3.0.exe": sha, "PeanutsBuilder-Windows-Portable-1.3.0.zip": sha}}
+        self.assertEqual(su.parse_release(json.dumps(new).encode())["files"], new["files"])
+        wrong = {**new, "files": {"PeanutsBuilder-Setup-1.2.9.exe": sha, "PeanutsBuilder-Windows-Portable-1.3.0.zip": sha}}
+        self.assertIsNone(su.parse_release(json.dumps(wrong).encode()))  # another version's file
+
     def test_version_comparison(self):
         self.assertTrue(su.newer("1.0.1", "1.0.0"))
         self.assertTrue(su.newer("1.10.0", "1.9.9"))
