@@ -78,7 +78,8 @@ class Device(unittest.TestCase):
         return [r.split(" ", 1)[1] for r in self.asked("sync:RCV2 ", "sync:RECV ")]
 
     def sent(self) -> list[str]:
-        return [r.split(" ", 1)[1] for r in self.asked("sync:SND2 ", "sync:SEND ")]
+        """What was written on the device, but the PC link's pc.json (pclink.py), which it keeps fresh beside any save work."""
+        return [r.split(" ", 1)[1] for r in self.asked("sync:SND2 ", "sync:SEND ") if "/ctl/pc.json" not in r]
 
     def played_on_the_pixel(self) -> tuple[str, str]:
         """The Thor's save was backed up and given to the Pixel, which played on; the Thor holds that save again. One storage stands for
