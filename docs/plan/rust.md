@@ -1,0 +1,63 @@
+<!-- Developed by @davdxpx -->
+# 1.3: a small builder in Rust, with kits
+
+**What the user gains:** the download shrinks from about 245 MB to about 20 MB. The builder starts at once, and it fetches only what the games you build need: the packer once, then each game's build kit when you build that game. Everything 1.2 does stays: the look, the devices, the saves, the tasks, the reports and the watched folders.
+
+Part of 1.3, as several pull requests in the order below. The app needs nothing new.
+
+## Where the 245 MB go today
+
+| Part | Zip | What it is for |
+|---|---|---|
+| `upstream/dm/games` | 85 MB | the tables of all 223 games, whether you have them or not |
+| Python, its DLLs and libraries | about 90 MB | the window (Qt for Python, 42 MB) and the upstream packer, which is Python |
+| .NET | 35 MB | the upstream shader translator |
+| the rest | about 35 MB | `adb`, the importer, the upstream tools |
+
+The window moves to Rust, so Qt goes. The game tables come as build kits. The packer and the shader translator stay what upstream ships, but they come as one kit that is fetched once, so they are no longer part of the download.
+
+## What is downloaded
+
+- **The builder:** one Rust program with its window, `PeanutsBuilder-Setup-<version>.exe` or `PeanutsBuilder-Windows-Portable-<version>.zip`, about 20 MB. It reads game files, lists devices, keeps the library, saves and tasks, and talks to devices on its own.
+- **The packer kit:** Python, .NET, the importer and upstream's tools and scripts without `dm/games`. It is built by this repository's release workflow from the same upstream commit as the builder release, and is published on that release as `packer-<upstream commit>.zip`, with its SHA-256 in `release.json` (`packer`). The builder fetches it before the first build and again only when a new release needs another upstream commit. The download is about 110 MB, once.
+- **Build kits:** the per-game tables, exactly as Peanuts Native's app gets them (`peanuts/docs/BUILD-KITS.md` upstream). They come from the signed `kits` release of `igawa6/peanuts-native`, a few hundred KB each. A kit is taken only when its SHA-256 is the one a manifest names whose signature checks out with the key in `peanuts/kits/signing-key.pub`. It is put where the packer reads `dm/games/<title ID>/`, before the build of that game.
+
+## Asking first
+
+- **Nothing is fetched before the user allows it.** The first build asks: "The packer (110 MB) and this game's build kit (300 KB) are fetched from GitHub. Allow kit downloads?" The answer is kept, and Settings › Kits can turn it off again.
+- **Everything is shown in one place.** Settings › Kits shows the packer and every build kit on this PC, their size, what's new in each (the kit notes upstream), and **Remove** for kits of games you no longer build. Removing never touches a pack you built.
+- **Offline works.** With kits already on the PC, building needs no network. **Import kits** takes kit files you picked, checked against a signed manifest the same way.
+
+## The program
+
+A Cargo workspace at the repository root replaces `gui/`. Each crate does one job, and the window crate is the only one that knows Slint:
+
+| Crate | Job |
+|---|---|
+| `pnb-core` | data folder, versions, settings, the library, the task list, storage |
+| `pnb-adb` | the adb server's protocol and the app's control interface, never the adb program |
+| `pnb-devices` | the hub, inventory, copies, saves, problem reports, set up, the PC link |
+| `pnb-kits` | the packer kit and the build kits: fetch, check, place, remove |
+| `pnb-build` | reading game files with the importer, builds through the packer kit, watched folders |
+| `pnb-app` | the window in Slint, in the Peanuts look: the colours and type of `Look.qml`, the drifting peanuts, the cracking peanut, the turning ring and the motion settings |
+
+## Nothing is lost on the way
+
+- **Same data.** The Rust builder reads everything 1.2 keeps in `core.data_dir()` as it is: `devices.json`, `devices/<serial>/`, `queue.json`, the library, `saves/`, `watched.json` and the settings. Coming from 1.2, the first start is like any other.
+- **The update comes by itself.** 1.2.1 already takes the version in the file names. Its self-update installs the Rust setup over the Python one, or swaps the portable folder. After the swap, the builder removes the Python files of the old version, never anything the user made.
+- **Same behaviour.** Every spec in [../specs](../specs) and this folder still holds. The Python tests describe the behaviour, and the Rust crates carry the same tests.
+
+## Order of landing
+
+1. **Foundation:** the workspace, `pnb-core`, the data folder read as 1.2 writes it, CI building and testing the Rust program, and the release workflow writing the new file names.
+2. Then four changes side by side, each with its tests:
+   - `pnb-adb` with `pnb-devices`;
+   - `pnb-kits`;
+   - `pnb-build`;
+   - `pnb-app`.
+3. **The switch:** the release that ships the Rust builder, the packer kit and the move from 1.2. `gui/` leaves the repository with it.
+
+## Not in 1.3
+
+- New features: they come after the switch.
+- Linux: the same crates build for Linux, and its packaging follows 1.3.

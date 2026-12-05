@@ -35,9 +35,10 @@ The plan builds on that door instead of a new one. 1.1 and 1.2 need nothing new 
 | | [saves.md](saves.md) | Every time you plug a device in, its saves are backed up. Go back to an earlier save or take it to another device. | no |
 | | [watch-folders.md](watch-folders.md) | Download an update and the PC offers it to every device that has the game. | no |
 | | [problem-report.md](problem-report.md) | A game stopped on the device: the PC fetches its log and puts the report together. | no |
-| 1.3 Together | [app-additions.md](app-additions.md) | Small additions to the app's control interface: a bar for the PC's work, games on the PC in the app's library, picked save folders. | yes |
+| Together, with the app | [app-additions.md](app-additions.md) | Small additions to the app's control interface: a bar for the PC's work, games on the PC in the app's library, picked save folders. | yes |
 | | [on-the-device.md](on-the-device.md) | The device shows what the PC is doing for it, and you can fetch a game from the PC with one tap. | yes |
 | | [saves.md](saves.md#continue-on-another-device-13) | Continue a game on another device. | no |
+| 1.3 Small | [rust.md](rust.md) | A download of about 20 MB instead of 245: the builder in Rust, the packer and each game's tables fetched as kits when they are needed. | no |
 | later | [later.md](later.md) | Settings and mods per device, Wi-Fi without developer options, shared pipeline caches. | partly |
 
 ## Rules for every change
@@ -99,6 +100,6 @@ Landing order: saves, problem report, watched folders, setup. Setup comes last b
 - **Copying `prod.keys` or firmware to devices:** a device that plays packs built on the PC needs neither, and both live in the app's private storage, which adb cannot write. A device that builds a game itself needs both, and the user adds them in the app once ([inventory.md](inventory.md)).
 - **A window over other apps on the device** (Android's "display over other apps"): it needs a special permission for little gain. A bar inside the app does the job ([on-the-device.md](on-the-device.md)).
 - **A room server on the PC for Peanuts Local:** on a home network the devices already find each other, and a PC in the middle only adds a hop.
-- **Linux and macOS versions of this builder:** this repository is the Windows builder. The Peanuts Native repository has its own launchers for building on Linux and macOS.
+- **macOS:** the Peanuts Native repository has its own launchers for building on a Mac. Linux follows the move to Rust ([rust.md](rust.md)).
 - **Running only at night, or pausing on a laptop's battery:** the task list already runs for as long as it needs. A battery rule is a setting to add when someone asks for it.
 - **Settings suggested from frame-rate logs:** there is no data to base them on yet.
