@@ -678,6 +678,24 @@ class BuildQueue(QObject):
         title = f"Bring the {found[0]['name']} up to date" if len(found) == 1 else "Bring all devices up to date"
         self.plan = {"busy": True, "auto": auto, "title": title, "lines": [], "notes": [], "top": "Looking at what is needed"}
         self.planChanged.emit()
+
+        def then(got) -> None:
+            if not self.plan.get("busy"):
+                return  # closed meanwhile
+            if isinstance(got, Exception):
+                self.plan = {}
+                self.b.toast.emit(f"The plan could not be made. {got}")
+            else:
+                self.plan = {**got, "busy": False, "auto": auto, "title": title, "top": tasks.summary(got)}
+            self.planChanged.emit()
+            if auto and self.plan:
+                self.startPlan()
+
+        self.judged(lambda records: tasks.plan(found, records), then)
+
+    def judged(self, make, then) -> None:
+        """make(records) on a thread, with the library's records judged as a plan needs them (and a watched folder's newest update in
+        place of its game's pack); then gets its plan with "records" ({id: record}) added, or the exception."""
         library, repo, peanuts = self.b._library, self.b.repo_dir, self.b.version
         # a game's newest update or DLC in a watched folder is built in place of the library's pack of it (watch-folders.md)
         watched = [dict(r) for r in self.b._watched.records()] if getattr(self.b, "_watched", None) else []
@@ -696,19 +714,7 @@ class BuildQueue(QObject):
                 r["state"] = "old" if r.get("watched") else lib.judge(r, repo, peanuts)[0]  # a watched update is always built
                 r["inputsOk"] = bool(r.get("inputs")) and not lib.gone_inputs(r)
                 r["copySize"] = tasks.size_of(r) if r["state"] != "missing" else 0
-            return tasks.plan(found, records)
-
-        def then(got) -> None:
-            if not self.plan.get("busy"):
-                return  # closed meanwhile
-            if isinstance(got, Exception):
-                self.plan = {}
-                self.b.toast.emit(f"The plan could not be made. {got}")
-            else:
-                self.plan = {**got, "busy": False, "auto": auto, "title": title, "top": tasks.summary(got), "records": {r["id"]: r for r in records}}
-            self.planChanged.emit()
-            if auto and self.plan:
-                self.startPlan()
+            return {**make(records), "records": {r["id"]: r for r in records}}
 
         self.b._work(work, then)
 
@@ -730,10 +736,14 @@ class BuildQueue(QObject):
         """Start: the ticked lines become tasks on the list, and the list runs."""
         p, self.plan = self.plan, {}
         self.planChanged.emit()
+        self.run_plan(p)
+
+    def run_plan(self, p: dict) -> list[str]:
+        """A plan's ticked lines become tasks on the list, and the list runs. Returns the new entries' ids."""
         if not p.get("lines"):
-            return
-        records = p["records"]
-        for e in tasks.entries(p, new_id):
+            return []
+        records, made = p["records"], tasks.entries(p, new_id)
+        for e in made:
             r = records.get(e.get("record", ""), {})
             if e["kind"] == "build":
                 self._put({**e, "state": "waiting", "inputs": list(r.get("inputs") or []), "picture": "",
@@ -748,6 +758,7 @@ class BuildQueue(QObject):
             self.pump()
         else:  # the Build page's own game stays where it is; a build that runs on its own is waited for
             self._go()
+        return [e["id"] for e in made]
 
     # -- logs --
 

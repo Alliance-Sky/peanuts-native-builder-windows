@@ -44,9 +44,16 @@ The nightly run reads the base of the latest builder release from its `release.j
   "files": {
     "PeanutsBuilder-Setup.exe": "<sha256, lower-case hex>",
     "PeanutsBuilder-Windows-Portable.zip": "<sha256, lower-case hex>"
+  },
+  "peanuts_apk": {
+    "name": "PeanutsNative-0.1.12.apk",
+    "tag": "v0.1.12-1",
+    "sha256": "<sha256, lower-case hex>"
   }
 }
 ```
+
+  `peanuts_apk` is the app of that Peanuts Native release in `igawa6/peanuts-native` (its tag and file name). Setup installs it on a device after checking it against this SHA-256 ([../plan/setup.md](../plan/setup.md)). A Peanuts Native release without that APK gives a `release.json` without the entry.
 
   Self-update reads this file from `https://github.com/davdxpx/peanuts-native-builder-windows/releases/latest/download/release.json`; keep its shape.
 - The text from `.github/release-notes.md`, with a new `{builder}` placeholder next to `{version}` (the Peanuts Native version), `{sha}` and `{sums}`. The text says the builder version and the base in its first line.

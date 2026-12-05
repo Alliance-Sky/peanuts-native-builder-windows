@@ -442,6 +442,9 @@ class Backend(QObject):
         import watched
 
         self._watched = watched.Watched(self)  # game files that land in the user's folders
+        import setup
+
+        self._setup = setup.Setup(self)  # the setup sheet and the cards' Update Peanuts Native
 
     # -- what QML reads --
 
@@ -465,6 +468,7 @@ class Backend(QObject):
     saves = Property(QObject, lambda self: self._saves, constant=True)
     reports = Property(QObject, lambda self: self._reports, constant=True)
     watched = Property(QObject, lambda self: self._watched, constant=True)
+    setup = Property(QObject, lambda self: self._setup, constant=True)
 
     def _read_progress(self) -> dict:
         seconds = int(time.monotonic() - self._started) if self._started else 0

@@ -44,7 +44,7 @@ Column {
             bad: details.c.state !== "game"
             title: details.c.line || ""
             advice: details.c.state === "oldapp" ? "Open the app's Settings › Updates. The PC talks to Peanuts Native 0.1.10 and later."
-                  : details.c.state === "noapp" ? "Install Peanuts Native on the device. Then plug it in again."
+                  : details.c.state === "noapp" ? "Set up installs it from this PC, with the games that fit and your saves."
                   : details.c.state === "game" ? "The PC only looks while a game runs. It sends nothing to the device."
                   : details.c.state === "unauthorized" ? "The device asks whether to allow this PC. Tick Always allow from this computer."
                   : ""
@@ -162,6 +162,23 @@ Column {
     Flow {
         width: parent.width
         spacing: 10
+        Push {
+            text: "Set up"
+            kind: "primary"
+            pic: "build"
+            visible: details.c.setup === true
+            onClicked: backend.setup.open(details.c.serial)
+        }
+        Push {
+            readonly property string words: backend.setup.updating[details.c.serial] || ""
+            text: words || "Update Peanuts Native"
+            kind: "primary"
+            pic: "update"
+            visible: details.c.update === true
+            enabled: details.c.connected === true && words === ""
+            tip: details.c.connected ? "" : "Plug it in first"
+            onClicked: backend.setup.update(details.c.serial)
+        }
         Push {
             text: "Bring it up to date"
             kind: "primary"

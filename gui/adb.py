@@ -160,6 +160,35 @@ def shell(serial: str, command: str, timeout: float = 30.0) -> Result:
     return Result(out.decode("utf-8", "replace"), err.decode("utf-8", "replace"), code)
 
 
+class InstallFailed(AdbError):
+    """The package manager refused the APK; the text is its answer (Failure [INSTALL_FAILED_...])."""
+
+
+def install(serial: str, apk: Path, timeout: float = 300.0) -> str:
+    """Installs an APK, or updates the app in place keeping its data, as adb install does: the package manager reads the file from this
+    connection (exec:cmd package install -r -S <size>). Returns its answer ("Success"); raises InstallFailed with its words otherwise.
+    Nothing here uninstalls or downgrades: an app signed with another key stays as it is (INSTALL_FAILED_UPDATE_INCOMPATIBLE)."""
+    apk = Path(apk)
+    answer = bytearray()
+    with _connect(timeout) as s:
+        _request(s, f"host:transport:{serial}")
+        _request(s, f"exec:cmd package install -r -S {apk.stat().st_size}")
+        try:
+            with apk.open("rb") as f:
+                while chunk := f.read(BATCH):
+                    s.sendall(chunk)
+            while got := s.recv(4096):  # the answer, until the device closes the connection
+                answer += got
+        except socket.timeout as e:
+            raise AdbError("The device took too long to install the app.") from e
+        except OSError as e:
+            raise AdbError(f"The connection to adb broke ({e}).") from e
+    text = answer.decode("utf-8", "replace").strip()
+    if (text.splitlines() or [""])[-1].strip() != "Success":
+        raise InstallFailed(text or "The device gave no answer to the install.")
+    return text
+
+
 def stream(serial: str, command: str, on_out: Callable[[str], None], stop: Callable[[], bool], timeout: float = 10.0) -> int | None:
     """A shell command that goes on (logcat): on_out gets its stdout as it comes, until it ends or stop() is true. Closing the
     connection ends the command on the device. Returns its exit code, None when it was stopped. Call it on a thread."""

@@ -145,6 +145,9 @@ Window {
     // ---- Bring it up to date: the plan, then the Tasks list on the Build page ----
     PlanSheet { onStarted: window.page = "build" }
 
+    // ---- Set up a device in one go ----
+    SetupSheet {}
+
     // ---- Closing over a build ----
     Popup {
         id: leave
